@@ -155,6 +155,35 @@ class DeviceRegistry:
             internal_value_code=internal_value_code,
         )
 
+    def update_dimmer_state(
+        self,
+        key: DeviceKey,
+        level_percent: int | None,
+        internal_value_code: str = "",
+    ) -> bool:
+        """Set dimmer state and fire state-changed callbacks on a level change.
+
+        Used for every dimmer status reply (``I0154{ch}{vv}``), whether it
+        answers a command or a periodic status read. Returns True when the
+        level changed.
+        """
+        old = self._dimmer_states.get(key)
+        new_ds = DimmerState(
+            level_percent=level_percent, internal_value_code=internal_value_code
+        )
+        self._dimmer_states[key] = new_ds
+        if old is not None and old.level_percent == level_percent:
+            return False
+        log.info(
+            "Dimmer %s ch%d: %s -> %s%%",
+            key.module_ip,
+            key.channel,
+            old.level_percent if old else None,
+            level_percent,
+        )
+        self._fire_state_changed(key, old, new_ds)
+        return True
+
     def track_dimmer_channel(self, module_ip: str, channel: int) -> None:
         """Remember the last commanded channel for a dimmer module.
 
@@ -309,22 +338,11 @@ class DeviceRegistry:
             if ch is None:
                 ch = self._dimmer_last_channel.get(module_ip, 0)
             key = DeviceKey(DeviceType.DIMMER, module_ip, ch)
-            new_level = parsed.get("level_percent")
-            new_code = parsed.get("internal_value_code", "")
-            old = self._dimmer_states.get(key)
-            new_ds = DimmerState(
-                level_percent=new_level, internal_value_code=new_code
+            self.update_dimmer_state(
+                key,
+                parsed.get("level_percent"),
+                parsed.get("internal_value_code", ""),
             )
-            self._dimmer_states[key] = new_ds
-            if old is None or old.level_percent != new_level:
-                log.info(
-                    "Dimmer %s ch%d: %s -> %s%%",
-                    module_ip,
-                    ch,
-                    old.level_percent if old else None,
-                    new_level,
-                )
-                self._fire_state_changed(key, old, new_ds)
         elif family == "dimmer_command":
             # Older-generation dimmers echo the command instead of I0115…; the
             # echo is the state source (reference dimmers reply I0154… and

@@ -729,3 +729,138 @@ class TestRelayRefresh:
             _live_bus(), DeviceRegistry(), lambda: None, interval_s=0,
         )
         assert await refresher.refresh_now() == 0
+
+
+# ── Dimmer refresh (input → dimmer peer-to-peer, capture 2026-06-22) ──────
+
+_DIMMER_IP = "10.10.1.40"
+
+
+def _dimmer_installation(channels: list[int]) -> InstallationConfig:
+    return _make_installation([
+        {
+            "ip": _DIMMER_IP,
+            "type": "dimmer",
+            "mac": "00:24:77:52:ad:40",
+            "channels": [
+                {"ch": ch, "name": f"d{ch}", "active": True, "max_watt": 60}
+                for ch in channels
+            ],
+        },
+    ])
+
+
+class TestDimmerRefresh:
+    @pytest.mark.asyncio
+    async def test_notify_sweep_corrects_stale_levels_and_fires(self) -> None:
+        registry = DeviceRegistry()
+        registry.register_module(_DIMMER_IP, DeviceType.DIMMER)
+        # Gateway last saw ch0 at 100 % and ch2 off; a wall button changed both.
+        registry.seed_dimmer_state(DeviceKey(DeviceType.DIMMER, _DIMMER_IP, 0), 100)
+        registry.seed_dimmer_state(DeviceKey(DeviceType.DIMMER, _DIMMER_IP, 2), 0)
+        changes: list[tuple[int, int | None, int | None]] = []
+        registry.on_state_changed(
+            lambda key, old, new: changes.append(
+                (key.channel, old.level_percent, new.level_percent)
+            )
+        )
+        bus = UDPBus(GatewayConfig(simulated_mode=True, reply_timeout_ms=200))
+        bus.register_simulated_reply(b"I0000000", b"I0154000")
+        bus.register_simulated_reply(b"I2000000", b"I0154299")
+        await bus.start()
+        try:
+            result = await sweep_dimmer_states(
+                bus, registry, _dimmer_installation([0, 2]),
+                inter_query_delay_s=0, notify=True,
+            )
+        finally:
+            await bus.stop()
+        assert result == 2
+        assert sorted(changes) == [(0, 100, 0), (2, 0, 100)]
+
+    @pytest.mark.asyncio
+    async def test_notify_sweep_unchanged_level_is_silent(self) -> None:
+        registry = DeviceRegistry()
+        registry.register_module(_DIMMER_IP, DeviceType.DIMMER)
+        registry.seed_dimmer_state(DeviceKey(DeviceType.DIMMER, _DIMMER_IP, 2), 100)
+        cb = MagicMock()
+        registry.on_state_changed(cb)
+        bus = UDPBus(GatewayConfig(simulated_mode=True, reply_timeout_ms=200))
+        bus.register_simulated_reply(b"I2000000", b"I0154299")
+        bus.add_listener(registry.handle_packet)
+        await bus.start()
+        try:
+            await sweep_dimmer_states(
+                bus, registry, _dimmer_installation([2]),
+                inter_query_delay_s=0, notify=True,
+            )
+        finally:
+            await bus.stop()
+        cb.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_notify_sweep_skips_held_dimmer(self) -> None:
+        import time
+
+        registry = DeviceRegistry()
+        registry.register_module(_DIMMER_IP, DeviceType.DIMMER)
+        registry.seed_dimmer_state(DeviceKey(DeviceType.DIMMER, _DIMMER_IP, 2), 0)
+        cb = MagicMock()
+        registry.on_state_changed(cb)
+        bus = UDPBus(GatewayConfig(simulated_mode=True, reply_timeout_ms=200))
+        bus.register_simulated_reply(b"I2000000", b"I0154299")
+        await bus.start()
+        try:
+            bus.hold_status(_DIMMER_IP, time.monotonic() + 30)
+            result = await sweep_dimmer_states(
+                bus, registry, _dimmer_installation([2]),
+                inter_query_delay_s=0, notify=True,
+            )
+        finally:
+            await bus.stop()
+        assert result == 0
+        cb.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_refresher_reads_relays_and_dimmers(self) -> None:
+        from gateway.state_poll import ActuatorStateRefresher, RelayStateRefresher
+
+        assert RelayStateRefresher is ActuatorStateRefresher
+        registry = _stale_registry()
+        registry.register_module(_DIMMER_IP, DeviceType.DIMMER)
+        registry.seed_dimmer_state(DeviceKey(DeviceType.DIMMER, _DIMMER_IP, 2), 0)
+        changes: list[tuple[str, int]] = []
+        registry.on_state_changed(
+            lambda key, old, new: changes.append((key.device_type.value, key.channel))
+        )
+        bus = _live_bus()
+        bus.register_simulated_reply(b"I2000000", b"I0154299")
+        inst = _make_installation([
+            {
+                "ip": _LIVE_RELAY_IP,
+                "type": "relay",
+                "mac": "00:24:77:52:ac:be",
+                "channels": [
+                    {"ch": ch, "name": f"ch{ch}", "active": True, "max_watt": 60}
+                    for ch in _LIVE_VECTORS
+                ],
+            },
+            {
+                "ip": _DIMMER_IP,
+                "type": "dimmer",
+                "mac": "00:24:77:52:ad:40",
+                "channels": [{"ch": 2, "name": "d2", "active": True, "max_watt": 60}],
+            },
+        ])
+        refresher = ActuatorStateRefresher(
+            bus, registry, lambda: inst, interval_s=0, inter_query_delay_s=0,
+        )
+        await bus.start()
+        try:
+            count = await refresher.refresh_now()
+        finally:
+            await bus.stop()
+        assert count == len(_LIVE_VECTORS) + 1
+        assert sorted(changes) == [
+            ("dimmer", 2), ("relay", 17), ("relay", 18), ("relay", 23),
+        ]

@@ -108,7 +108,8 @@ class GatewayConfig:
     poll_interval_s: float = 2.0
     # Relay + dimmer poll cadence — IPBox steady-state ~20 s (P0000 / I9900).
     actuator_poll_interval_s: float = 20.0
-    # Relay channel status read (I<CH>00) cadence after startup; 0 disables.
+    # Relay (I<CH>00) and dimmer (I{ch}000000) status read cadence after
+    # startup; 0 disables. Name kept for compatibility.
     # Needed because input modules switch relays peer-to-peer and the relay
     # answers the input module, so the gateway never sees that change.
     relay_refresh_interval_s: float = 300.0

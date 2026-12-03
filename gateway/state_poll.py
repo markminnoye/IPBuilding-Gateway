@@ -13,8 +13,9 @@ gateway API is created.
 Relay state can change without the gateway seeing a reply: an input module
 switches a relay peer-to-peer from its autonomy table (input → relay, hub
 absent), and the relay answers the input module, not the gateway.  The relay
-keepalive ``P0000`` carries no channel state.  :class:`RelayStateRefresher`
-therefore repeats the relay read periodically and shortly after a wall-button
+keepalive ``P0000`` carries no channel state.  The same holds for dimmers
+(input → dimmer ``T``/``D`` frames, capture 2026-06-22).
+:class:`ActuatorStateRefresher` therefore repeats both reads periodically and shortly after a wall-button
 event, firing state-changed callbacks for any channel that differs.
 """
 
@@ -183,6 +184,7 @@ async def sweep_dimmer_states(
     *,
     inter_query_delay_s: float = 0.09,
     reply_timeout_ms: int | None = None,
+    notify: bool = False,
 ) -> int:
     """Poll dimmer channel levels over UDP and seed the registry.
 
@@ -190,7 +192,11 @@ async def sweep_dimmer_states(
     ``devices.json``.  Inactive slots are skipped.  Failures are logged at
     WARNING — a stale empty registry is preferable to a startup crash.
 
-    Returns the total number of channels seeded.
+    ``notify`` works as in :func:`sweep_relay_states`: silent seed at
+    startup, state-changed callbacks for changed levels on a refresh, held
+    modules skipped.
+
+    Returns the total number of channels read.
     """
     updated = 0
     dimmer_modules = [
@@ -203,6 +209,9 @@ async def sweep_dimmer_states(
         for ch in mc.channels:
             if not ch.active:
                 continue
+            if notify and bus.status_held(mc.ip):
+                log.debug("Dimmer status refresh %s: status held — skipped", mc.ip)
+                break
             channel = ch.ch
             try:
                 payload = encode_dimmer_status_poll(channel)
@@ -261,32 +270,45 @@ async def sweep_dimmer_states(
                 continue
 
             key = DeviceKey(DeviceType.DIMMER, mc.ip, channel)
-            registry.seed_dimmer_state(
-                key,
-                parsed["level_percent"],
-                parsed.get("internal_value_code", ""),
-            )
-            updated += 1
             log.debug("RX %s status-poll %s", mc.ip, format_payload(pkt.data))
-            log.info(
-                "Dimmer status poll %s ch%d: seeded %s%%",
-                mc.ip,
-                channel,
-                parsed["level_percent"],
-            )
+            if notify:
+                if getattr(pkt, "ignore_state", False):
+                    if inter_query_delay_s > 0:
+                        await asyncio.sleep(inter_query_delay_s)
+                    continue
+                registry.update_dimmer_state(
+                    key,
+                    parsed["level_percent"],
+                    parsed.get("internal_value_code", ""),
+                )
+                updated += 1
+            else:
+                registry.seed_dimmer_state(
+                    key,
+                    parsed["level_percent"],
+                    parsed.get("internal_value_code", ""),
+                )
+                updated += 1
+                log.info(
+                    "Dimmer status poll %s ch%d: seeded %s%%",
+                    mc.ip,
+                    channel,
+                    parsed["level_percent"],
+                )
 
             if inter_query_delay_s > 0:
                 await asyncio.sleep(inter_query_delay_s)
 
-    if updated:
+    if updated and not notify:
         log.info("Registry seeded from dimmer status poll (%d channel updates)", updated)
     return updated
 
 
-class RelayStateRefresher:
-    """Keep relay state in the registry in step with the modules.
+class ActuatorStateRefresher:
+    """Keep relay and dimmer state in the registry in step with the modules.
 
-    Repeats :func:`sweep_relay_states` (``I<CH>00`` reads) every
+    Repeats :func:`sweep_relay_states` (``I<CH>00``) and
+    :func:`sweep_dimmer_states` (``I{ch}000000``) every
     ``interval_s`` seconds and ``after_event_delay_s`` seconds after
     :meth:`request_refresh` (called on wall-button events, which may have
     switched a relay peer-to-peer).  Sweeps never overlap; a request that
@@ -321,7 +343,7 @@ class RelayStateRefresher:
     async def start(self) -> None:
         if self._interval_s > 0 and self._periodic_task is None:
             self._periodic_task = asyncio.create_task(self._periodic_loop())
-            log.info("Relay status refresh every %.0fs", self._interval_s)
+            log.info("Relay/dimmer status refresh every %.0fs", self._interval_s)
 
     async def stop(self) -> None:
         for task in (self._periodic_task, self._pending_task):
@@ -351,14 +373,17 @@ class RelayStateRefresher:
         if installation is None:
             return 0
         async with self._lock:
-            return await sweep_relay_states(
-                self._bus,
-                self._registry,
-                installation,
-                inter_query_delay_s=self._inter_query_delay_s,
-                reply_timeout_ms=self._reply_timeout_ms,
-                notify=True,
-            )
+            count = 0
+            for sweep in (sweep_relay_states, sweep_dimmer_states):
+                count += await sweep(
+                    self._bus,
+                    self._registry,
+                    installation,
+                    inter_query_delay_s=self._inter_query_delay_s,
+                    reply_timeout_ms=self._reply_timeout_ms,
+                    notify=True,
+                )
+            return count
 
     async def _delayed_refresh(self) -> None:
         try:
@@ -379,4 +404,8 @@ class RelayStateRefresher:
         except asyncio.CancelledError:
             raise
         except Exception:
-            log.warning("Relay status refresh (%s) failed", reason, exc_info=True)
+            log.warning("Relay/dimmer status refresh (%s) failed", reason, exc_info=True)
+
+
+# Backward-compatible name (v1.9 develop, PR #54).
+RelayStateRefresher = ActuatorStateRefresher

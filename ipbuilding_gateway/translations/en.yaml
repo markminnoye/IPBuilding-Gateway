@@ -26,8 +26,8 @@ configuration:
         name: Actuator poll interval
         description: How often (seconds) the gateway polls relay and dimmer modules to keep them online (default ~20 s).
       relay_refresh_interval:
-        name: Relay status refresh
-        description: How often (seconds) the gateway re-reads each relay channel so Home Assistant matches the module, also after a wall button switched a relay directly (default 300 s, 0 = off).
+        name: Relay and dimmer status refresh
+        description: How often (seconds) the gateway re-reads each relay and dimmer channel so Home Assistant matches the module, also after a wall button switched it directly (default 300 s, 0 = off).
   network:
     name: Network
     description: Settings for talking to the field-bus modules. The API and web UI port are set under the add-on's Network section (not here).
