@@ -15,8 +15,10 @@ switches a relay peer-to-peer from its autonomy table (input → relay, hub
 absent), and the relay answers the input module, not the gateway.  The relay
 keepalive ``P0000`` carries no channel state.  The same holds for dimmers
 (input → dimmer ``T``/``D`` frames, capture 2026-06-22).
-:class:`ActuatorStateRefresher` therefore repeats both reads periodically and shortly after a wall-button
-event, firing state-changed callbacks for any channel that differs.
+:class:`ActuatorStateRefresher` therefore repeats both reads periodically,
+and right after a wall-button event reads the outputs that button drives
+(``func1``/``func2`` in the input module's ``getButtons``), firing
+state-changed callbacks for any channel that differs.
 """
 
 from __future__ import annotations
@@ -25,9 +27,10 @@ import asyncio
 import contextlib
 import logging
 import time
-from typing import Callable
+from typing import Any, Callable, Collection, Iterable
 
 from gateway.device_registry import DeviceRegistry
+from gateway.button_id import canonical_button_id
 from gateway.installation import InstallationConfig
 from gateway.payloads.dimmer import decode_dimmer_payload, encode_dimmer_status_poll
 from gateway.payloads.relay import decode_relay_payload, encode_relay_status_poll
@@ -73,6 +76,7 @@ async def sweep_relay_states(
     inter_query_delay_s: float = 0.09,
     reply_timeout_ms: int | None = None,
     notify: bool = False,
+    targets: Collection[tuple[str, int]] | None = None,
 ) -> int:
     """Poll relay channel state over UDP and seed the registry.
 
@@ -87,6 +91,9 @@ async def sweep_relay_states(
     (raw-send debug window) are skipped, and replies received during a hold
     are not applied.
 
+    ``targets`` limits the read to these ``(module_ip, channel)`` pairs
+    (used after a wall-button event); ``None`` reads every active channel.
+
     Returns the total number of channels read.
     """
     updated = 0
@@ -99,6 +106,8 @@ async def sweep_relay_states(
     for mc in relay_modules:
         for ch in mc.channels:
             if not ch.active:
+                continue
+            if targets is not None and (mc.ip, ch.ch) not in targets:
                 continue
             if notify and bus.status_held(mc.ip):
                 log.debug("Relay status refresh %s: status held — skipped", mc.ip)
@@ -185,6 +194,7 @@ async def sweep_dimmer_states(
     inter_query_delay_s: float = 0.09,
     reply_timeout_ms: int | None = None,
     notify: bool = False,
+    targets: Collection[tuple[str, int]] | None = None,
 ) -> int:
     """Poll dimmer channel levels over UDP and seed the registry.
 
@@ -194,7 +204,7 @@ async def sweep_dimmer_states(
 
     ``notify`` works as in :func:`sweep_relay_states`: silent seed at
     startup, state-changed callbacks for changed levels on a refresh, held
-    modules skipped.
+    modules skipped.  ``targets`` works as in :func:`sweep_relay_states`.
 
     Returns the total number of channels read.
     """
@@ -208,6 +218,8 @@ async def sweep_dimmer_states(
     for mc in dimmer_modules:
         for ch in mc.channels:
             if not ch.active:
+                continue
+            if targets is not None and (mc.ip, ch.ch) not in targets:
                 continue
             if notify and bus.status_held(mc.ip):
                 log.debug("Dimmer status refresh %s: status held — skipped", mc.ip)
@@ -304,17 +316,50 @@ async def sweep_dimmer_states(
     return updated
 
 
+def button_output_targets(
+    buttons: Iterable[dict[str, Any]] | None,
+    button_id: str,
+    input_ip: str,
+) -> set[tuple[str, int]]:
+    """Return the ``(module_ip, channel)`` outputs a wall button drives.
+
+    Reads ``func1`` (press) and ``func2`` (long press) of the matching
+    ``getButtons`` entry.  ``func.ip`` is the last octet of the target
+    module; the first three octets come from the input module's own IP.
+    Buttons without targets, or not found, give an empty set.
+    """
+    wanted = canonical_button_id(button_id)
+    if not wanted or not buttons:
+        return set()
+    prefix = input_ip.rsplit(".", 1)[0]
+    out: set[tuple[str, int]] = set()
+    for entry in buttons:
+        if canonical_button_id(str(entry.get("id") or "")) != wanted:
+            continue
+        for fname in ("func1", "func2"):
+            func = entry.get(fname)
+            if not isinstance(func, dict):
+                continue
+            ip, ch = func.get("ip"), func.get("ch")
+            try:
+                octet, channel = int(ip), int(ch)
+            except (TypeError, ValueError):
+                continue
+            out.add((f"{prefix}.{octet}", channel))
+    return out
+
+
 class ActuatorStateRefresher:
     """Keep relay and dimmer state in the registry in step with the modules.
 
     Repeats :func:`sweep_relay_states` (``I<CH>00``) and
-    :func:`sweep_dimmer_states` (``I{ch}000000``) every
-    ``interval_s`` seconds and ``after_event_delay_s`` seconds after
-    :meth:`request_refresh` (called on wall-button events, which may have
-    switched a relay peer-to-peer).  Sweeps never overlap; a request that
-    arrives while one runs is coalesced into one follow-up sweep.
-    Channel changes reach subscribers through the registry's
-    state-changed callbacks.
+    :func:`sweep_dimmer_states` (``I{ch}000000``) every ``interval_s``
+    seconds.  :meth:`request_channels` (called on wall-button events, which
+    may have switched an output peer-to-peer) reads only the given
+    channels, ``after_event_delay_s`` seconds later (default 0: at once).
+    :meth:`request_refresh` schedules a full sweep the same way.  Reads
+    never overlap.  Channel changes reach subscribers through the
+    registry's state-changed callbacks.
     """
 
     def __init__(
@@ -324,7 +369,7 @@ class ActuatorStateRefresher:
         get_installation: Callable[[], InstallationConfig | None],
         *,
         interval_s: float,
-        after_event_delay_s: float = 0.5,
+        after_event_delay_s: float = 0.0,
         reply_timeout_ms: int | None = None,
         inter_query_delay_s: float = 0.09,
     ) -> None:
@@ -339,6 +384,7 @@ class ActuatorStateRefresher:
         self._periodic_task: asyncio.Task[None] | None = None
         self._pending_task: asyncio.Task[None] | None = None
         self._pending_waiting = False
+        self._targeted_tasks: set[asyncio.Task[None]] = set()
 
     async def start(self) -> None:
         if self._interval_s > 0 and self._periodic_task is None:
@@ -346,13 +392,22 @@ class ActuatorStateRefresher:
             log.info("Relay/dimmer status refresh every %.0fs", self._interval_s)
 
     async def stop(self) -> None:
-        for task in (self._periodic_task, self._pending_task):
+        for task in (self._periodic_task, self._pending_task, *self._targeted_tasks):
             if task is not None:
                 task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await task
         self._periodic_task = None
         self._pending_task = None
+        self._targeted_tasks.clear()
+
+    def request_channels(self, targets: Collection[tuple[str, int]]) -> None:
+        """Read only these ``(module_ip, channel)`` outputs, at once."""
+        if self._after_event_delay_s < 0 or not targets:
+            return
+        task = asyncio.create_task(self._targeted_refresh(set(targets)))
+        self._targeted_tasks.add(task)
+        task.add_done_callback(self._targeted_tasks.discard)
 
     def request_refresh(self) -> None:
         """Schedule one sweep after ``after_event_delay_s`` (debounced)."""
@@ -368,7 +423,9 @@ class ActuatorStateRefresher:
         self._pending_waiting = True
         self._pending_task = asyncio.create_task(self._delayed_refresh())
 
-    async def refresh_now(self) -> int:
+    async def refresh_now(
+        self, targets: Collection[tuple[str, int]] | None = None
+    ) -> int:
         installation = self._get_installation()
         if installation is None:
             return 0
@@ -382,8 +439,19 @@ class ActuatorStateRefresher:
                     inter_query_delay_s=self._inter_query_delay_s,
                     reply_timeout_ms=self._reply_timeout_ms,
                     notify=True,
+                    targets=targets,
                 )
             return count
+
+    async def _targeted_refresh(self, targets: set[tuple[str, int]]) -> None:
+        if self._after_event_delay_s > 0:
+            await asyncio.sleep(self._after_event_delay_s)
+        try:
+            await self.refresh_now(targets)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.warning("Status read after button event failed", exc_info=True)
 
     async def _delayed_refresh(self) -> None:
         try:

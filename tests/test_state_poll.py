@@ -659,10 +659,10 @@ class TestRelayRefresh:
         assert rs is not None and rs.state == "on"
 
     @pytest.mark.asyncio
-    async def test_refresher_after_button_event_debounced(self) -> None:
+    async def test_request_channels_reads_only_button_targets_at_once(self) -> None:
         import asyncio
 
-        from gateway.state_poll import RelayStateRefresher
+        from gateway.state_poll import ActuatorStateRefresher
 
         registry = _stale_registry()
         changes: list[int] = []
@@ -677,24 +677,37 @@ class TestRelayRefresh:
 
         bus.send_command = _spy  # type: ignore[method-assign]
         inst = _live_installation()
-        refresher = RelayStateRefresher(
-            bus, registry, lambda: inst,
-            interval_s=0, after_event_delay_s=0.05, inter_query_delay_s=0,
+        refresher = ActuatorStateRefresher(
+            bus, registry, lambda: inst, interval_s=0, inter_query_delay_s=0,
         )
         await bus.start()
         await refresher.start()
         try:
-            # Press + release in quick succession → one sweep.
-            refresher.request_refresh()
-            refresher.request_refresh()
-            await asyncio.sleep(0.4)
+            # ch99 is not in devices.json and must not be queried.
+            refresher.request_channels({(_LIVE_RELAY_IP, 18), (_LIVE_RELAY_IP, 99)})
+            await asyncio.sleep(0.1)
         finally:
             await refresher.stop()
             await bus.stop()
         queries = {q for q, _r, _s in _LIVE_VECTORS.values()}
-        status_reads = [p for p in sent if p in queries]
-        assert len(status_reads) == len(_LIVE_VECTORS)
-        assert sorted(changes) == [17, 18, 23]
+        assert [p for p in sent if p in queries] == [_LIVE_VECTORS[18][0]]
+        assert changes == [18]
+
+    @pytest.mark.asyncio
+    async def test_request_channels_disabled_or_empty_is_noop(self) -> None:
+        from gateway.state_poll import ActuatorStateRefresher
+
+        bus = MagicMock()
+        refresher = ActuatorStateRefresher(
+            bus, DeviceRegistry(), lambda: _live_installation(),
+            interval_s=0, after_event_delay_s=-1,
+        )
+        refresher.request_channels({(_LIVE_RELAY_IP, 18)})
+        enabled = ActuatorStateRefresher(
+            bus, DeviceRegistry(), lambda: _live_installation(), interval_s=0,
+        )
+        enabled.request_channels(set())
+        assert not refresher._targeted_tasks and not enabled._targeted_tasks
 
     @pytest.mark.asyncio
     async def test_refresher_periodic(self) -> None:
@@ -864,3 +877,43 @@ class TestDimmerRefresh:
         assert sorted(changes) == [
             ("dimmer", 2), ("relay", 17), ("relay", 18), ("relay", 23),
         ]
+
+
+class TestButtonOutputTargets:
+    _BUTTONS = [
+        {
+            "index": 0, "id": "2D2F8185190000DF", "descr": "Keuken",
+            "func1": {"ip": 30, "ch": 18, "outType": 0, "action": 2},
+            "func2": {"ip": 40, "ch": 2, "outType": 1, "action": 2},
+        },
+        {"index": 1, "id": "2D2F8185200000E0", "descr": "Leeg", "func1": None, "func2": None},
+    ]
+
+    def test_func1_and_func2_targets_from_wire_id(self) -> None:
+        from gateway.state_poll import button_output_targets
+
+        # UDP wire id (14 hex) of the first button.
+        targets = button_output_targets(self._BUTTONS, "2f8185190000df", "10.10.1.50")
+        assert targets == {("10.10.1.30", 18), ("10.10.1.40", 2)}
+
+    def test_canonical_id_matches_too(self) -> None:
+        from gateway.state_poll import button_output_targets
+
+        assert button_output_targets(self._BUTTONS, "2f8185df", "10.10.1.50") == {
+            ("10.10.1.30", 18), ("10.10.1.40", 2),
+        }
+
+    @pytest.mark.parametrize(
+        ("buttons", "button_id"),
+        [
+            (None, "2f8185df"),
+            ([], "2f8185df"),
+            (_BUTTONS, "2f8185e0"),  # button without func1/func2
+            (_BUTTONS, "deadbeef"),  # unknown button
+            (_BUTTONS, ""),
+        ],
+    )
+    def test_no_targets(self, buttons, button_id: str) -> None:
+        from gateway.state_poll import button_output_targets
+
+        assert button_output_targets(buttons, button_id, "10.10.1.50") == set()
