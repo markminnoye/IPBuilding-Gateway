@@ -17,7 +17,7 @@ from gateway.ha_discovery import HaDiscoveryAdvertiser, HaDiscoveryConfig
 from gateway.installation import InstallationConfig
 from gateway.module_metadata import ModuleMetadataCache
 from gateway.state_poll import (
-    RelayStateRefresher,
+    ActuatorStateRefresher,
     sweep_dimmer_states,
     sweep_relay_states,
 )
@@ -200,10 +200,10 @@ async def run_gateway(config: GatewayConfig | None = None) -> None:
     api.set_orchestrator(orchestrator)
     await api.start()
 
-    # Relay state can change without a reply to the gateway (input → relay
-    # peer-to-peer switching), so re-read relay channels periodically and
-    # shortly after each wall-button event.
-    relay_refresher = RelayStateRefresher(
+    # Relay and dimmer state can change without a reply to the gateway
+    # (input → actuator peer-to-peer switching), so re-read both
+    # periodically and shortly after each wall-button event.
+    relay_refresher = ActuatorStateRefresher(
         bus,
         registry,
         lambda: cfg.installation,
