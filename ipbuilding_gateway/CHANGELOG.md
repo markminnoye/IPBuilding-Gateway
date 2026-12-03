@@ -3,6 +3,11 @@
 All notable changes to the IPBuilding Gateway add-on are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Fixed
+- **Relay state no longer goes stale.** A wall button that switches a relay directly from the input module's own pairings never told the gateway, so Home Assistant could keep showing a relay as on after it went off. The gateway now re-reads every active relay channel (`I<CH>00`) every 5 minutes and 1.5 s after each wall-button event, and reports only channels that changed. New option `fieldbus.relay_refresh_interval` (seconds, default `300`, `0` = off).
+
 ## [1.9.0] - 2026-11-15
 
 ### Added

@@ -105,6 +105,35 @@ class DeviceRegistry:
             key.module_ip, key.channel, state, state_code
         )
 
+    def update_relay_state(
+        self, key: DeviceKey, state: str, state_code: str = ""
+    ) -> bool:
+        """Set relay state and fire state-changed callbacks on a change.
+
+        Used for every relay status line (``I000<CH><state>``), whether it
+        arrived as a command reply or as the answer to a periodic status
+        read. Returns True when the state or state code changed.
+        """
+        old = self._relay_states.get(key)
+        new_rs = RelayState(state=state, state_code=state_code)
+        self._relay_states[key] = new_rs
+        self._warn_if_unknown_relay_state(
+            key.module_ip, key.channel, state, state_code
+        )
+        if old is not None and old.state == state and old.state_code == state_code:
+            return False
+        log.info(
+            "Relay %s ch%d: %s (%s) -> %s (%s)",
+            key.module_ip,
+            key.channel,
+            old.state if old else "unknown",
+            old.state_code if old else "",
+            state,
+            state_code,
+        )
+        self._fire_state_changed(key, old, new_rs)
+        return True
+
     def seed_dimmer_state(
         self,
         key: DeviceKey,
@@ -221,29 +250,8 @@ class DeviceRegistry:
             return
         family = parsed.get("family")
         if family == "relay_status":
-            ch = parsed["channel"]
-            key = DeviceKey(DeviceType.RELAY, module_ip, ch)
-            new_state = parsed["state"]
-            new_code = parsed["state_code"]
-            old = self._relay_states.get(key)
-            new_rs = RelayState(state=new_state, state_code=new_code)
-            self._relay_states[key] = new_rs
-            self._warn_if_unknown_relay_state(module_ip, ch, new_state, new_code)
-            if (
-                old is None
-                or old.state != new_state
-                or old.state_code != new_code
-            ):
-                log.info(
-                    "Relay %s ch%d: %s (%s) -> %s (%s)",
-                    module_ip,
-                    ch,
-                    old.state if old else "unknown",
-                    old.state_code if old else "",
-                    new_state,
-                    new_code,
-                )
-                self._fire_state_changed(key, old, new_rs)
+            key = DeviceKey(DeviceType.RELAY, module_ip, parsed["channel"])
+            self.update_relay_state(key, parsed["state"], parsed["state_code"])
         elif family == "relay_command_reply":
             ch = parsed["channel"]
             new_state = parsed["state"]

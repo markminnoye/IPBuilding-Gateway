@@ -9,11 +9,19 @@ Called once at gateway startup (and after discovery populates devices.json)
 so the first REST/WS snapshot reflects real actuator channel state.  No
 callbacks are fired: state-changed subscribers are wired in later when the
 gateway API is created.
+
+Relay state can change without the gateway seeing a reply: an input module
+switches a relay peer-to-peer from its autonomy table (input → relay, hub
+absent), and the relay answers the input module, not the gateway.  The relay
+keepalive ``P0000`` carries no channel state.  :class:`RelayStateRefresher`
+therefore repeats the relay read periodically and shortly after a wall-button
+event, firing state-changed callbacks for any channel that differs.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import time
 from typing import Callable
@@ -63,6 +71,7 @@ async def sweep_relay_states(
     *,
     inter_query_delay_s: float = 0.09,
     reply_timeout_ms: int | None = None,
+    notify: bool = False,
 ) -> int:
     """Poll relay channel state over UDP and seed the registry.
 
@@ -71,7 +80,13 @@ async def sweep_relay_states(
     for that channel — a stale empty registry is preferable to a startup
     crash.
 
-    Returns the total number of channels seeded.
+    With ``notify=False`` (startup) the registry is seeded silently.  With
+    ``notify=True`` (periodic refresh) a channel whose state differs fires
+    the registry's state-changed callbacks.  Modules whose status is held
+    (raw-send debug window) are skipped, and replies received during a hold
+    are not applied.
+
+    Returns the total number of channels read.
     """
     updated = 0
     relay_modules = [
@@ -84,6 +99,9 @@ async def sweep_relay_states(
         for ch in mc.channels:
             if not ch.active:
                 continue
+            if notify and bus.status_held(mc.ip):
+                log.debug("Relay status refresh %s: status held — skipped", mc.ip)
+                break
             channel = ch.ch
             payload = encode_relay_status_poll(channel)
             after_ts = time.monotonic()
@@ -131,21 +149,29 @@ async def sweep_relay_states(
 
             key = DeviceKey(DeviceType.RELAY, mc.ip, channel)
             state_code = parsed.get("state_code", "")
-            registry.seed_relay_state(key, parsed["state"], state_code)
-            updated += 1
             log.debug("RX %s status-poll %s", mc.ip, format_payload(pkt.data))
-            log.info(
-                "Relay status poll %s ch%d: seeded %s (state_code=%s)",
-                mc.ip,
-                channel,
-                parsed["state"],
-                state_code,
-            )
+            if notify:
+                if getattr(pkt, "ignore_state", False):
+                    if inter_query_delay_s > 0:
+                        await asyncio.sleep(inter_query_delay_s)
+                    continue
+                registry.update_relay_state(key, parsed["state"], state_code)
+                updated += 1
+            else:
+                registry.seed_relay_state(key, parsed["state"], state_code)
+                updated += 1
+                log.info(
+                    "Relay status poll %s ch%d: seeded %s (state_code=%s)",
+                    mc.ip,
+                    channel,
+                    parsed["state"],
+                    state_code,
+                )
 
             if inter_query_delay_s > 0:
                 await asyncio.sleep(inter_query_delay_s)
 
-    if updated:
+    if updated and not notify:
         log.info("Registry seeded from relay status poll (%d channel updates)", updated)
     return updated
 
@@ -255,3 +281,102 @@ async def sweep_dimmer_states(
     if updated:
         log.info("Registry seeded from dimmer status poll (%d channel updates)", updated)
     return updated
+
+
+class RelayStateRefresher:
+    """Keep relay state in the registry in step with the modules.
+
+    Repeats :func:`sweep_relay_states` (``I<CH>00`` reads) every
+    ``interval_s`` seconds and ``after_event_delay_s`` seconds after
+    :meth:`request_refresh` (called on wall-button events, which may have
+    switched a relay peer-to-peer).  Sweeps never overlap; a request that
+    arrives while one runs is coalesced into one follow-up sweep.
+    Channel changes reach subscribers through the registry's
+    state-changed callbacks.
+    """
+
+    def __init__(
+        self,
+        bus: UDPBus,
+        registry: DeviceRegistry,
+        get_installation: Callable[[], InstallationConfig | None],
+        *,
+        interval_s: float,
+        after_event_delay_s: float = 1.5,
+        reply_timeout_ms: int | None = None,
+        inter_query_delay_s: float = 0.09,
+    ) -> None:
+        self._bus = bus
+        self._registry = registry
+        self._get_installation = get_installation
+        self._interval_s = interval_s
+        self._after_event_delay_s = after_event_delay_s
+        self._reply_timeout_ms = reply_timeout_ms
+        self._inter_query_delay_s = inter_query_delay_s
+        self._lock = asyncio.Lock()
+        self._periodic_task: asyncio.Task[None] | None = None
+        self._pending_task: asyncio.Task[None] | None = None
+        self._pending_waiting = False
+
+    async def start(self) -> None:
+        if self._interval_s > 0 and self._periodic_task is None:
+            self._periodic_task = asyncio.create_task(self._periodic_loop())
+            log.info("Relay status refresh every %.0fs", self._interval_s)
+
+    async def stop(self) -> None:
+        for task in (self._periodic_task, self._pending_task):
+            if task is not None:
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
+        self._periodic_task = None
+        self._pending_task = None
+
+    def request_refresh(self) -> None:
+        """Schedule one sweep after ``after_event_delay_s`` (debounced)."""
+        if self._after_event_delay_s < 0:
+            return
+        if self._pending_task is not None and not self._pending_task.done():
+            if not self._pending_waiting:
+                # A sweep is already running; the lock queues one more.
+                self._pending_waiting = True
+                self._pending_task = asyncio.create_task(self._delayed_refresh())
+                return
+            self._pending_task.cancel()
+        self._pending_waiting = True
+        self._pending_task = asyncio.create_task(self._delayed_refresh())
+
+    async def refresh_now(self) -> int:
+        installation = self._get_installation()
+        if installation is None:
+            return 0
+        async with self._lock:
+            return await sweep_relay_states(
+                self._bus,
+                self._registry,
+                installation,
+                inter_query_delay_s=self._inter_query_delay_s,
+                reply_timeout_ms=self._reply_timeout_ms,
+                notify=True,
+            )
+
+    async def _delayed_refresh(self) -> None:
+        try:
+            await asyncio.sleep(self._after_event_delay_s)
+        finally:
+            if asyncio.current_task() is self._pending_task:
+                self._pending_waiting = False
+        await self._safe_refresh("after button event")
+
+    async def _periodic_loop(self) -> None:
+        while True:
+            await asyncio.sleep(self._interval_s)
+            await self._safe_refresh("periodic")
+
+    async def _safe_refresh(self, reason: str) -> None:
+        try:
+            await self.refresh_now()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.warning("Relay status refresh (%s) failed", reason, exc_info=True)
