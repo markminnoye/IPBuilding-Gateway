@@ -514,3 +514,406 @@ class TestSweepDimmerStates:
             cb.assert_not_called()
         finally:
             await bus.stop()
+
+
+# ── Periodic relay refresh (stale state after peer-to-peer switching) ─────
+#
+# Live install 2026-12-03 (add-on v1.9.0): /api/v1/devices showed relay
+# 10.10.1.30 ch18 and ch23 "on" while direct reads returned I000180000 and
+# I000230000 (off). ch8/ch9 read I000080100/I000090100 (on, matching) and
+# ch17 read I000170100 after it was switched on.  The gateway only read relay
+# state at startup; an input module switching a relay peer-to-peer gets the
+# relay's reply itself, so the gateway kept the old "on".
+
+_LIVE_RELAY_IP = "10.10.1.30"
+_LIVE_VECTORS = {
+    8: (b"I0800", b"I000080100", "on"),
+    9: (b"I0900", b"I000090100", "on"),
+    17: (b"I1700", b"I000170100", "on"),
+    18: (b"I1800", b"I000180000", "off"),
+    23: (b"I2300", b"I000230000", "off"),
+}
+
+
+def _live_installation() -> InstallationConfig:
+    return _make_installation([
+        {
+            "ip": _LIVE_RELAY_IP,
+            "type": "relay",
+            "mac": "00:24:77:52:ac:be",
+            "channels": [
+                {"ch": ch, "name": f"ch{ch}", "active": True, "max_watt": 60}
+                for ch in _LIVE_VECTORS
+            ],
+        },
+    ])
+
+
+def _live_bus(*, wire_registry: DeviceRegistry | None = None) -> UDPBus:
+    bus = UDPBus(GatewayConfig(simulated_mode=True, reply_timeout_ms=200))
+    for query, reply, _state in _LIVE_VECTORS.values():
+        bus.register_simulated_reply(query, reply)
+    if wire_registry is not None:
+        bus.add_listener(wire_registry.handle_packet)
+    return bus
+
+
+def _stale_registry() -> DeviceRegistry:
+    """Registry as the live gateway held it: ch17 off, ch18/ch23 stale on."""
+    registry = DeviceRegistry()
+    registry.register_module(_LIVE_RELAY_IP, DeviceType.RELAY)
+    stale = {8: "0100", 9: "0100", 17: "0000", 18: "0100", 23: "0100"}
+    for ch, code in stale.items():
+        registry.seed_relay_state(
+            DeviceKey(DeviceType.RELAY, _LIVE_RELAY_IP, ch),
+            "on" if code == "0100" else "off",
+            code,
+        )
+    return registry
+
+
+class TestRelayRefresh:
+    @pytest.mark.parametrize(
+        ("reply", "channel", "state", "code"),
+        [
+            (b"I000180000", 18, "off", "0000"),
+            (b"I000230000", 23, "off", "0000"),
+            (b"I000080100", 8, "on", "0100"),
+            (b"I000090100", 9, "on", "0100"),
+            (b"I000170100", 17, "on", "0100"),
+        ],
+    )
+    def test_live_reply_vectors_decode(
+        self, reply: bytes, channel: int, state: str, code: str
+    ) -> None:
+        from gateway.payloads.relay import decode_relay_payload
+
+        parsed = decode_relay_payload(reply)
+        assert parsed is not None
+        assert parsed["family"] == "relay_status"
+        assert parsed["channel"] == channel
+        assert parsed["state"] == state
+        assert parsed["state_code"] == code
+
+    @pytest.mark.asyncio
+    async def test_notify_sweep_corrects_stale_channels_and_fires(self) -> None:
+        registry = _stale_registry()
+        changes: list[tuple[int, str, str]] = []
+        registry.on_state_changed(
+            lambda key, old, new: changes.append((key.channel, old.state, new.state))
+        )
+        bus = _live_bus()
+        await bus.start()
+        try:
+            result = await sweep_relay_states(
+                bus, registry, _live_installation(),
+                inter_query_delay_s=0, notify=True,
+            )
+        finally:
+            await bus.stop()
+
+        assert result == len(_LIVE_VECTORS)
+        for ch, (_q, _r, state) in _LIVE_VECTORS.items():
+            rs = registry.get_relay_state(DeviceKey(DeviceType.RELAY, _LIVE_RELAY_IP, ch))
+            assert rs is not None and rs.state == state, ch
+        # Only channels that really changed are broadcast; ch8/ch9 match.
+        assert sorted(changes) == [(17, "off", "on"), (18, "on", "off"), (23, "on", "off")]
+
+    @pytest.mark.asyncio
+    async def test_notify_sweep_with_registry_listener_fires_once(self) -> None:
+        """In the gateway the registry also hears the reply as a bus listener."""
+        registry = _stale_registry()
+        changes: list[int] = []
+        registry.on_state_changed(lambda key, old, new: changes.append(key.channel))
+        bus = _live_bus(wire_registry=registry)
+        await bus.start()
+        try:
+            await sweep_relay_states(
+                bus, registry, _live_installation(),
+                inter_query_delay_s=0, notify=True,
+            )
+        finally:
+            await bus.stop()
+        assert sorted(changes) == [17, 18, 23]
+
+    @pytest.mark.asyncio
+    async def test_notify_sweep_skips_held_module(self) -> None:
+        import time
+
+        registry = _stale_registry()
+        cb = MagicMock()
+        registry.on_state_changed(cb)
+        bus = _live_bus()
+        await bus.start()
+        try:
+            bus.hold_status(_LIVE_RELAY_IP, time.monotonic() + 30)
+            result = await sweep_relay_states(
+                bus, registry, _live_installation(),
+                inter_query_delay_s=0, notify=True,
+            )
+        finally:
+            await bus.stop()
+        assert result == 0
+        cb.assert_not_called()
+        rs = registry.get_relay_state(DeviceKey(DeviceType.RELAY, _LIVE_RELAY_IP, 18))
+        assert rs is not None and rs.state == "on"
+
+    @pytest.mark.asyncio
+    async def test_request_channels_reads_only_button_targets_at_once(self) -> None:
+        import asyncio
+
+        from gateway.state_poll import ActuatorStateRefresher
+
+        registry = _stale_registry()
+        changes: list[int] = []
+        registry.on_state_changed(lambda key, old, new: changes.append(key.channel))
+        bus = _live_bus()
+        sent: list[bytes] = []
+        orig_send = bus.send_command
+
+        async def _spy(ip, payload, *a, **kw):
+            sent.append(payload)
+            return await orig_send(ip, payload, *a, **kw)
+
+        bus.send_command = _spy  # type: ignore[method-assign]
+        inst = _live_installation()
+        refresher = ActuatorStateRefresher(
+            bus, registry, lambda: inst, interval_s=0, inter_query_delay_s=0,
+        )
+        await bus.start()
+        await refresher.start()
+        try:
+            # ch99 is not in devices.json and must not be queried.
+            refresher.request_channels({(_LIVE_RELAY_IP, 18), (_LIVE_RELAY_IP, 99)})
+            await asyncio.sleep(0.1)
+        finally:
+            await refresher.stop()
+            await bus.stop()
+        queries = {q for q, _r, _s in _LIVE_VECTORS.values()}
+        assert [p for p in sent if p in queries] == [_LIVE_VECTORS[18][0]]
+        assert changes == [18]
+
+    @pytest.mark.asyncio
+    async def test_request_channels_disabled_or_empty_is_noop(self) -> None:
+        from gateway.state_poll import ActuatorStateRefresher
+
+        bus = MagicMock()
+        refresher = ActuatorStateRefresher(
+            bus, DeviceRegistry(), lambda: _live_installation(),
+            interval_s=0, after_event_delay_s=-1,
+        )
+        refresher.request_channels({(_LIVE_RELAY_IP, 18)})
+        enabled = ActuatorStateRefresher(
+            bus, DeviceRegistry(), lambda: _live_installation(), interval_s=0,
+        )
+        enabled.request_channels(set())
+        assert not refresher._targeted_tasks and not enabled._targeted_tasks
+
+    @pytest.mark.asyncio
+    async def test_refresher_periodic(self) -> None:
+        import asyncio
+
+        from gateway.state_poll import RelayStateRefresher
+
+        registry = _stale_registry()
+        changes: list[int] = []
+        registry.on_state_changed(lambda key, old, new: changes.append(key.channel))
+        bus = _live_bus()
+        inst = _live_installation()
+        refresher = RelayStateRefresher(
+            bus, registry, lambda: inst,
+            interval_s=0.05, after_event_delay_s=-1, inter_query_delay_s=0,
+        )
+        await bus.start()
+        await refresher.start()
+        try:
+            await asyncio.sleep(0.3)
+        finally:
+            await refresher.stop()
+            await bus.stop()
+        # Repeated sweeps broadcast each real change only once.
+        assert sorted(changes) == [17, 18, 23]
+
+    @pytest.mark.asyncio
+    async def test_refresher_without_installation_is_noop(self) -> None:
+        from gateway.state_poll import RelayStateRefresher
+
+        refresher = RelayStateRefresher(
+            _live_bus(), DeviceRegistry(), lambda: None, interval_s=0,
+        )
+        assert await refresher.refresh_now() == 0
+
+
+# ── Dimmer refresh (input → dimmer peer-to-peer, capture 2026-06-22) ──────
+
+_DIMMER_IP = "10.10.1.40"
+
+
+def _dimmer_installation(channels: list[int]) -> InstallationConfig:
+    return _make_installation([
+        {
+            "ip": _DIMMER_IP,
+            "type": "dimmer",
+            "mac": "00:24:77:52:ad:40",
+            "channels": [
+                {"ch": ch, "name": f"d{ch}", "active": True, "max_watt": 60}
+                for ch in channels
+            ],
+        },
+    ])
+
+
+class TestDimmerRefresh:
+    @pytest.mark.asyncio
+    async def test_notify_sweep_corrects_stale_levels_and_fires(self) -> None:
+        registry = DeviceRegistry()
+        registry.register_module(_DIMMER_IP, DeviceType.DIMMER)
+        # Gateway last saw ch0 at 100 % and ch2 off; a wall button changed both.
+        registry.seed_dimmer_state(DeviceKey(DeviceType.DIMMER, _DIMMER_IP, 0), 100)
+        registry.seed_dimmer_state(DeviceKey(DeviceType.DIMMER, _DIMMER_IP, 2), 0)
+        changes: list[tuple[int, int | None, int | None]] = []
+        registry.on_state_changed(
+            lambda key, old, new: changes.append(
+                (key.channel, old.level_percent, new.level_percent)
+            )
+        )
+        bus = UDPBus(GatewayConfig(simulated_mode=True, reply_timeout_ms=200))
+        bus.register_simulated_reply(b"I0000000", b"I0154000")
+        bus.register_simulated_reply(b"I2000000", b"I0154299")
+        await bus.start()
+        try:
+            result = await sweep_dimmer_states(
+                bus, registry, _dimmer_installation([0, 2]),
+                inter_query_delay_s=0, notify=True,
+            )
+        finally:
+            await bus.stop()
+        assert result == 2
+        assert sorted(changes) == [(0, 100, 0), (2, 0, 100)]
+
+    @pytest.mark.asyncio
+    async def test_notify_sweep_unchanged_level_is_silent(self) -> None:
+        registry = DeviceRegistry()
+        registry.register_module(_DIMMER_IP, DeviceType.DIMMER)
+        registry.seed_dimmer_state(DeviceKey(DeviceType.DIMMER, _DIMMER_IP, 2), 100)
+        cb = MagicMock()
+        registry.on_state_changed(cb)
+        bus = UDPBus(GatewayConfig(simulated_mode=True, reply_timeout_ms=200))
+        bus.register_simulated_reply(b"I2000000", b"I0154299")
+        bus.add_listener(registry.handle_packet)
+        await bus.start()
+        try:
+            await sweep_dimmer_states(
+                bus, registry, _dimmer_installation([2]),
+                inter_query_delay_s=0, notify=True,
+            )
+        finally:
+            await bus.stop()
+        cb.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_notify_sweep_skips_held_dimmer(self) -> None:
+        import time
+
+        registry = DeviceRegistry()
+        registry.register_module(_DIMMER_IP, DeviceType.DIMMER)
+        registry.seed_dimmer_state(DeviceKey(DeviceType.DIMMER, _DIMMER_IP, 2), 0)
+        cb = MagicMock()
+        registry.on_state_changed(cb)
+        bus = UDPBus(GatewayConfig(simulated_mode=True, reply_timeout_ms=200))
+        bus.register_simulated_reply(b"I2000000", b"I0154299")
+        await bus.start()
+        try:
+            bus.hold_status(_DIMMER_IP, time.monotonic() + 30)
+            result = await sweep_dimmer_states(
+                bus, registry, _dimmer_installation([2]),
+                inter_query_delay_s=0, notify=True,
+            )
+        finally:
+            await bus.stop()
+        assert result == 0
+        cb.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_refresher_reads_relays_and_dimmers(self) -> None:
+        from gateway.state_poll import ActuatorStateRefresher, RelayStateRefresher
+
+        assert RelayStateRefresher is ActuatorStateRefresher
+        registry = _stale_registry()
+        registry.register_module(_DIMMER_IP, DeviceType.DIMMER)
+        registry.seed_dimmer_state(DeviceKey(DeviceType.DIMMER, _DIMMER_IP, 2), 0)
+        changes: list[tuple[str, int]] = []
+        registry.on_state_changed(
+            lambda key, old, new: changes.append((key.device_type.value, key.channel))
+        )
+        bus = _live_bus()
+        bus.register_simulated_reply(b"I2000000", b"I0154299")
+        inst = _make_installation([
+            {
+                "ip": _LIVE_RELAY_IP,
+                "type": "relay",
+                "mac": "00:24:77:52:ac:be",
+                "channels": [
+                    {"ch": ch, "name": f"ch{ch}", "active": True, "max_watt": 60}
+                    for ch in _LIVE_VECTORS
+                ],
+            },
+            {
+                "ip": _DIMMER_IP,
+                "type": "dimmer",
+                "mac": "00:24:77:52:ad:40",
+                "channels": [{"ch": 2, "name": "d2", "active": True, "max_watt": 60}],
+            },
+        ])
+        refresher = ActuatorStateRefresher(
+            bus, registry, lambda: inst, interval_s=0, inter_query_delay_s=0,
+        )
+        await bus.start()
+        try:
+            count = await refresher.refresh_now()
+        finally:
+            await bus.stop()
+        assert count == len(_LIVE_VECTORS) + 1
+        assert sorted(changes) == [
+            ("dimmer", 2), ("relay", 17), ("relay", 18), ("relay", 23),
+        ]
+
+
+class TestButtonOutputTargets:
+    _BUTTONS = [
+        {
+            "index": 0, "id": "2D2F8185190000DF", "descr": "Keuken",
+            "func1": {"ip": 30, "ch": 18, "outType": 0, "action": 2},
+            "func2": {"ip": 40, "ch": 2, "outType": 1, "action": 2},
+        },
+        {"index": 1, "id": "2D2F8185200000E0", "descr": "Leeg", "func1": None, "func2": None},
+    ]
+
+    def test_func1_and_func2_targets_from_wire_id(self) -> None:
+        from gateway.state_poll import button_output_targets
+
+        # UDP wire id (14 hex) of the first button.
+        targets = button_output_targets(self._BUTTONS, "2f8185190000df", "10.10.1.50")
+        assert targets == {("10.10.1.30", 18), ("10.10.1.40", 2)}
+
+    def test_canonical_id_matches_too(self) -> None:
+        from gateway.state_poll import button_output_targets
+
+        assert button_output_targets(self._BUTTONS, "2f8185df", "10.10.1.50") == {
+            ("10.10.1.30", 18), ("10.10.1.40", 2),
+        }
+
+    @pytest.mark.parametrize(
+        ("buttons", "button_id"),
+        [
+            (None, "2f8185df"),
+            ([], "2f8185df"),
+            (_BUTTONS, "2f8185e0"),  # button without func1/func2
+            (_BUTTONS, "deadbeef"),  # unknown button
+            (_BUTTONS, ""),
+        ],
+    )
+    def test_no_targets(self, buttons, button_id: str) -> None:
+        from gateway.state_poll import button_output_targets
+
+        assert button_output_targets(buttons, button_id, "10.10.1.50") == set()

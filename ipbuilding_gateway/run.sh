@@ -52,6 +52,9 @@ GATEWAY_POLL_INTERVAL=$(opt fieldbus.poll_interval poll_interval "2.0")
 export GATEWAY_ACTUATOR_POLL_INTERVAL
 GATEWAY_ACTUATOR_POLL_INTERVAL=$(opt fieldbus.actuator_poll_interval actuator_poll_interval "20.0")
 
+export GATEWAY_RELAY_REFRESH_INTERVAL
+GATEWAY_RELAY_REFRESH_INTERVAL=$(opt fieldbus.relay_refresh_interval relay_refresh_interval "300.0")
+
 # Buttons via HA (bool). Prefer new key; fall back to legacy hub_role slave|master.
 export GATEWAY_BUTTONS_VIA_HA
 _BVH=$(opt fieldbus.buttons_via_ha buttons_via_ha "")
@@ -158,6 +161,7 @@ GATEWAY_SIMULATED="${GATEWAY_SIMULATED:-0}"
 
 echo "[run.sh] GATEWAY_POLL_INTERVAL=$GATEWAY_POLL_INTERVAL"
 echo "[run.sh] GATEWAY_ACTUATOR_POLL_INTERVAL=$GATEWAY_ACTUATOR_POLL_INTERVAL"
+echo "[run.sh] GATEWAY_RELAY_REFRESH_INTERVAL=$GATEWAY_RELAY_REFRESH_INTERVAL"
 echo "[run.sh] GATEWAY_BUTTONS_VIA_HA=$GATEWAY_BUTTONS_VIA_HA"
 echo "[run.sh] GATEWAY_BIND_IP=$GATEWAY_BIND_IP"
 echo "[run.sh] GATEWAY_EXPOSE_INACTIVE_CHANNELS=$GATEWAY_EXPOSE_INACTIVE_CHANNELS"

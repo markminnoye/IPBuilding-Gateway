@@ -1,5 +1,5 @@
 name: IPBuilding Gateway
-version: "1.9.0"
+version: "1.9.1"
 slug: ipbuilding_gateway
 description: Open IPBuilding field-bus gateway, replaces proprietary IPBox
 url: https://github.com/markminnoye/IPBuilding-Gateway
@@ -33,6 +33,7 @@ options:
     buttons_via_ha: true
     poll_interval: 2.0
     actuator_poll_interval: 20.0
+    relay_refresh_interval: 300.0
   network:
     bind_ip: 0.0.0.0
     rest_shim_enabled: false
@@ -61,6 +62,7 @@ schema:
     buttons_via_ha: bool
     poll_interval: float
     actuator_poll_interval: float
+    relay_refresh_interval: float?
   network:
     bind_ip: str
     rest_shim_enabled: bool
