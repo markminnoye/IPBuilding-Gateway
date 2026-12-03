@@ -25,6 +25,9 @@ configuration:
       actuator_poll_interval:
         name: Actuator-poll interval
         description: Hoe vaak (seconden) de gateway relais- en dimmermodules bevraagt om ze online te houden (standaard ~20 s).
+      relay_refresh_interval:
+        name: Relais- en dimmerstatus verversen
+        description: Hoe vaak (seconden) de gateway elk relais- en dimmerkanaal opnieuw uitleest zodat Home Assistant gelijk loopt met de module, ook nadat een wandknop het rechtstreeks schakelde (standaard 300 s, 0 = uit).
   network:
     name: Netwerk
     description: Instellingen voor de verbinding met de veldbusmodules. De poort van de API en web-UI stel je in onder Network bij de add-on (niet in deze sectie).

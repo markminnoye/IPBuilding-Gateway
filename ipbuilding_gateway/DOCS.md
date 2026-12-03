@@ -110,6 +110,7 @@ Opties staan gegroepeerd in **Settings → Add-ons → IPBuilding Gateway → Co
 | `fieldbus.buttons_via_ha` | `true` | Drukknoppen via Home Assistant (aan) of lokaal op de ingangsmodule (uit). Zie hieronder. |
 | `fieldbus.poll_interval` | `2.0` | Hoe vaak (s) de gateway de ingangsmodule bevraagt — alleen relevant als `buttons_via_ha` aan staat |
 | `fieldbus.actuator_poll_interval` | `20.0` | Hoe vaak (s) de gateway relais- en dimmermodules bevraagt om ze online te houden |
+| `fieldbus.relay_refresh_interval` | `300.0` | Hoe vaak (s) de gateway elk relais- en dimmerkanaal opnieuw uitleest (`I<CH>00`, `I{ch}000000`). Een wandknop die een relais of dimmer rechtstreeks schakelt, meldt dat niet aan de gateway; zonder deze lezing blijft de status in Home Assistant hangen. Na een knopdruk leest de gateway meteen de uitgangen die die knop aanstuurt (`func1`/`func2` uit `getButtons` van de ingangsmodule). `0` = uit |
 | `network.bind_ip` | `0.0.0.0` | Op welk IP de gateway naar veldbusmodules luistert. Standaard alle interfaces; bijv. `10.10.1.1` voor alleen de veldbus-interface |
 | `network.rest_shim_enabled` | `false` | IPBox REST-compatibiliteit op poort `30200` (tijdelijk tijdens migratie; standaard uit) |
 | `network.http_timeout_s` | `2.0` | Maximale wachttijd (s) bij het herkennen van modules tijdens discovery |

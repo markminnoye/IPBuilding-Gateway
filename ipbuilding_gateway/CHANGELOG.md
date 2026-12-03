@@ -3,6 +3,18 @@
 All notable changes to the IPBuilding Gateway add-on are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+## [1.9.1] - 2026-12-03
+
+### Added
+- **Setting `fieldbus.relay_refresh_interval`.** How often (in seconds) the gateway checks the real state of every relay and dimmer. Default `300` (5 minutes); `0` turns it off.
+
+### Fixed
+- **Relays no longer stay stuck on "on" or "off".** When a relay was switched without the gateway seeing it (for example directly from a wall button), Home Assistant kept showing the old state until the add-on restarted. The gateway now checks every relay regularly and updates Home Assistant only when something changed.
+- **Dimmers show their real level.** The same check covers dimmers, so a dimmer switched or dimmed from a wall button shows its actual level in Home Assistant.
+- **A wall button's lamps update right away.** After a press, the gateway immediately checks the outputs that button controls, instead of waiting for the next regular check.
+
 ## [1.9.0] - 2026-11-15
 
 ### Added
