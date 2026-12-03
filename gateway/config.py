@@ -108,6 +108,12 @@ class GatewayConfig:
     poll_interval_s: float = 2.0
     # Relay + dimmer poll cadence — IPBox steady-state ~20 s (P0000 / I9900).
     actuator_poll_interval_s: float = 20.0
+    # Relay channel status read (I<CH>00) cadence after startup; 0 disables.
+    # Needed because input modules switch relays peer-to-peer and the relay
+    # answers the input module, so the gateway never sees that change.
+    relay_refresh_interval_s: float = 300.0
+    # Extra relay status read this long after a wall-button event; <0 disables.
+    relay_refresh_after_button_s: float = 1.5
     simulated_mode: bool = False
     log_level: str = "INFO"
     # When True, poll the env-derived relay/dimmer/input IPs when devices.json
@@ -232,6 +238,12 @@ class GatewayConfig:
             poll_interval_s=float(os.getenv("GATEWAY_POLL_INTERVAL", "2.0")),
             actuator_poll_interval_s=float(
                 os.getenv("GATEWAY_ACTUATOR_POLL_INTERVAL", "20.0")
+            ),
+            relay_refresh_interval_s=float(
+                os.getenv("GATEWAY_RELAY_REFRESH_INTERVAL", "300.0")
+            ),
+            relay_refresh_after_button_s=float(
+                os.getenv("GATEWAY_RELAY_REFRESH_AFTER_BUTTON", "1.5")
             ),
             simulated_mode=simulated_mode,
             log_level=os.getenv("GATEWAY_LOG_LEVEL", "INFO").upper(),

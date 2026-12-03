@@ -16,7 +16,11 @@ from gateway.device_registry import DeviceRegistry
 from gateway.ha_discovery import HaDiscoveryAdvertiser, HaDiscoveryConfig
 from gateway.installation import InstallationConfig
 from gateway.module_metadata import ModuleMetadataCache
-from gateway.state_poll import sweep_dimmer_states, sweep_relay_states
+from gateway.state_poll import (
+    RelayStateRefresher,
+    sweep_dimmer_states,
+    sweep_relay_states,
+)
 from gateway.types import DeviceType
 from gateway.rest_shim import RESTShim
 from gateway.udp_bus import UDPBus
@@ -196,6 +200,21 @@ async def run_gateway(config: GatewayConfig | None = None) -> None:
     api.set_orchestrator(orchestrator)
     await api.start()
 
+    # Relay state can change without a reply to the gateway (input → relay
+    # peer-to-peer switching), so re-read relay channels periodically and
+    # shortly after each wall-button event.
+    relay_refresher = RelayStateRefresher(
+        bus,
+        registry,
+        lambda: cfg.installation,
+        interval_s=cfg.relay_refresh_interval_s,
+        after_event_delay_s=cfg.relay_refresh_after_button_s,
+        reply_timeout_ms=cfg.reply_timeout_ms,
+    )
+    if cfg.relay_refresh_after_button_s >= 0:
+        registry.on_button_event(lambda _key, _event: relay_refresher.request_refresh())
+    await relay_refresher.start()
+
     ha_discovery = HaDiscoveryAdvertiser(
         HaDiscoveryConfig.from_gateway_config(cfg),
     )
@@ -240,6 +259,7 @@ async def run_gateway(config: GatewayConfig | None = None) -> None:
         await stop_event.wait()
     finally:
         log.info("Shutting down…")
+        await relay_refresher.stop()
         if orchestrator:
             await orchestrator.stop()
         if shim_runner:
