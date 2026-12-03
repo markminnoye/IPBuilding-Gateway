@@ -6,7 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Fixed
-- **Relay state no longer goes stale.** A wall button that switches a relay directly from the input module's own pairings never told the gateway, so Home Assistant could keep showing a relay as on after it went off. The gateway now re-reads every active relay channel (`I<CH>00`) every 5 minutes and 1.5 s after each wall-button event, and reports only channels that changed. New option `fieldbus.relay_refresh_interval` (seconds, default `300`, `0` = off).
+- **Relay state no longer goes stale.** A wall button that switches a relay directly from the input module's own pairings never told the gateway, so Home Assistant could keep showing a relay as on after it went off. The gateway now re-reads every active relay channel (`I<CH>00`) every 5 minutes and 0.5 s after each wall-button event, and reports only channels that changed. New option `fieldbus.relay_refresh_interval` (seconds, default `300`, `0` = off).
 - **Dimmer level no longer goes stale either.** The same refresh now also re-reads every active dimmer channel (`I{ch}000000`), so a dimmer switched or dimmed from a wall button shows its real level in Home Assistant. Uses the same option.
 
 ## [1.9.0] - 2026-11-15

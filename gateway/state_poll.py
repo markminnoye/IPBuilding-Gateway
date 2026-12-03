@@ -324,7 +324,7 @@ class ActuatorStateRefresher:
         get_installation: Callable[[], InstallationConfig | None],
         *,
         interval_s: float,
-        after_event_delay_s: float = 1.5,
+        after_event_delay_s: float = 0.5,
         reply_timeout_ms: int | None = None,
         inter_query_delay_s: float = 0.09,
     ) -> None:

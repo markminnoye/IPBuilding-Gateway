@@ -114,7 +114,7 @@ class GatewayConfig:
     # answers the input module, so the gateway never sees that change.
     relay_refresh_interval_s: float = 300.0
     # Extra relay status read this long after a wall-button event; <0 disables.
-    relay_refresh_after_button_s: float = 1.5
+    relay_refresh_after_button_s: float = 0.5
     simulated_mode: bool = False
     log_level: str = "INFO"
     # When True, poll the env-derived relay/dimmer/input IPs when devices.json
@@ -244,7 +244,7 @@ class GatewayConfig:
                 os.getenv("GATEWAY_RELAY_REFRESH_INTERVAL", "300.0")
             ),
             relay_refresh_after_button_s=float(
-                os.getenv("GATEWAY_RELAY_REFRESH_AFTER_BUTTON", "1.5")
+                os.getenv("GATEWAY_RELAY_REFRESH_AFTER_BUTTON", "0.5")
             ),
             simulated_mode=simulated_mode,
             log_level=os.getenv("GATEWAY_LOG_LEVEL", "INFO").upper(),
