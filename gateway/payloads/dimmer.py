@@ -79,7 +79,7 @@ import re
 from typing import Any
 
 from gateway.models import DimmerCommand, DimmerStatus
-from gateway.payloads.dialects import KESSEL_LO, TORHOUT
+from gateway.payloads.dialects import KESSEL_LO, LISSABON, TORHOUT
 
 # ``1`` + three fade digits. Any 000–999 is accepted so an echo still decodes.
 # The encoder rejects a fade outside 000–255 and does not send it.
@@ -88,19 +88,23 @@ _DIMMER_CMD_RE = re.compile(
 )
 _DIMMER_IDLE_RE = re.compile(r"^I9900$")
 _DIMMER_STATUS_POLL_RE = re.compile(r"^I(?P<channel>[0-7])000000$")
-_DIMMER_REPLY_RE = re.compile(r"^I01(?P<family>54|15)(?P<value_code>\d{3})$")
+_DIMMER_REPLY_RE = re.compile(r"^I01(?P<family>54|15|31)(?P<value_code>\d{3})$")
 
-# Idle/poll heartbeat is family-scoped: 999 only for reference family 54,
-# 000 only for older-generation family 15. Do not treat 000 as a global
-# sentinel — I0154000 is a valid reference-generation ch0-off.
-_DIMMER_IDLE_CODE_BY_FAMILY = {"54": "999", "15": "000"}
+# Idle/poll heartbeat is family-scoped: 999 for reference family 54 and for
+# family 31, 000 only for older-generation family 15. Do not treat 000 as a
+# global sentinel — I0154000 is a valid reference-generation ch0-off.
+# Family 31 comes from issue #58 (I0131199 on, I0131100 off, I0131999 on
+# I9900); not yet confirmed with a capture of our own.
+_DIMMER_IDLE_CODE_BY_FAMILY = {"54": "999", "15": "000", "31": "999"}
 _DIMMER_STATUS_DIALECT_BY_FAMILY = {
     "54": KESSEL_LO.message_type("dimmer", "status_reply"),
     "15": TORHOUT.message_type("dimmer", "status_reply"),
+    "31": LISSABON.message_type("dimmer", "status_reply"),
 }
 _DIMMER_IDLE_DIALECT_BY_FAMILY = {
     "54": KESSEL_LO.message_type("dimmer", "idle_keepalive"),
     "15": TORHOUT.message_type("dimmer", "idle_keepalive"),
+    "31": LISSABON.message_type("dimmer", "idle_keepalive"),
 }
 
 # Hub OFF wire: C<ch>001<fade>, value 00 (reference generation, 2026-08-27).

@@ -5,6 +5,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- **Dimmer family 31 (dialect `lissabon`).** Replies `I0131{ch}{vv}` now decode as dimmer status (same value codes as family 54), so the state of these dimmers shows up and command replies land on the right channel. `I0131999` is treated as a keepalive and does not overwrite a channel. Reported in issue #58; not yet confirmed with a capture of our own. The toggle command is unchanged.
+
 ## [1.9.1] - 2026-12-03
 
 ### Added

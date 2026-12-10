@@ -287,6 +287,24 @@ class TestDimmerFamilyDetection:
         reg.handle_packet(_make_pkt("10.10.1.40", b"I0115184"))
         assert reg.get_dimmer_family("10.10.1.40") == "15"
 
+    def test_family_31_status_reply_marks_family_and_sets_level(self):
+        """Issue #58: I0131199 used to be undecoded, so no state landed."""
+        reg = _registry_with_modules()
+        reg.handle_packet(_make_pkt("10.10.1.40", b"I0131199"))
+        assert reg.get_dimmer_family("10.10.1.40") == "31"
+        ch1 = reg.get_dimmer_state(DeviceKey(DeviceType.DIMMER, "10.10.1.40", 1))
+        assert ch1 is not None
+        assert ch1.level_percent == 100
+
+    def test_family_31_keepalive_does_not_overwrite_state(self):
+        reg = _registry_with_modules()
+        reg.handle_packet(_make_pkt("10.10.1.40", b"I0131100"))
+        reg.handle_packet(_make_pkt("10.10.1.40", b"I0131999"))
+        ch1 = reg.get_dimmer_state(DeviceKey(DeviceType.DIMMER, "10.10.1.40", 1))
+        assert ch1 is not None
+        assert ch1.level_percent == 0
+        assert reg.get_dimmer_state(DeviceKey(DeviceType.DIMMER, "10.10.1.40", 9)) is None
+
     def test_idle_keepalive_also_marks_the_family(self):
         """I0115000 carries no level but still identifies the generation."""
         reg = _registry_with_modules()

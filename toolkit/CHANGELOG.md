@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `decode_test` and the local decode in `capture_frames` recognise dimmer family 31 (`I0131…`) as the dialect Lissabon (`lissabon`, `dimmer.lissabon.*`). Reported in issue #58; not yet confirmed with a capture of our own.
+
 ## 0.1.5 — 2026-11-15
 
 - **Commando `/dimmer-kalibratie` (MCP prompt + command):** `dimmer-kalibratie` is nu geregistreerd als MCP-prompt (`@mcp.prompt` en `prompts` in `manifest.json`) én als plugin-commando (`commands/dimmer-kalibratie.md`), zodat de kalibratie in Claude Desktop en Claude Code direct als selecteerbaar commando in het `+` / `/` menu verschijnt.

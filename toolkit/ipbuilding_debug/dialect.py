@@ -54,8 +54,17 @@ TORHOUT = Dialect(
     name="Torhout",
     summary="het tweede bevestigde dialect van de modules.",
 )
+LISSABON = Dialect(
+    id="lissabon",
+    name="Lissabon",
+    summary=(
+        "dimmers met family 31, gemeld door een tester en nog niet "
+        "met een eigen opname bevestigd."
+    ),
+    families=("dimmer",),
+)
 
-DIALECTS = (KESSEL_LO, TORHOUT)
+DIALECTS = (KESSEL_LO, TORHOUT, LISSABON)
 
 # Previous ids. Do not copy these strings anywhere else in the toolkit.
 _LEGACY = {
