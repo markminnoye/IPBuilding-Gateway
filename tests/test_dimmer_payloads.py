@@ -231,6 +231,13 @@ def test_family_31_ch0_off_is_not_idle_sentinel():
     assert result.level_percent == 0
 
 
+@pytest.mark.parametrize("frame", [b"I0154950", b"I0131850", b"I0115999"])
+def test_reply_for_channel_8_or_9_is_not_a_status(frame):
+    """Dimmers have channels 0-7; a reply naming 8 or 9 must not create state."""
+    assert decode_dimmer_payload(frame) is None
+    assert decode_dimmer_status(frame) is None
+
+
 def test_lab_dimmer_ch0_off_is_not_idle_sentinel():
     """I0154000 remains a valid lab ch0-off; 000 is not a global sentinel."""
     result = decode_dimmer_status(b"I0154000")

@@ -164,6 +164,10 @@ def decode_dimmer_payload(data: bytes) -> dict[str, Any] | None:
                 result["dialect_id"] = dialect_id
             return result
         channel = int(code[0])
+        if channel > 7:
+            # Dimmers have channels 0-7 (as the status poll). The family's
+            # idle code is matched above, so 8 or 9 here is not a channel.
+            return None
         value_code = code[1:]
         return {
             "dialect_id": _DIMMER_STATUS_DIALECT_BY_FAMILY[family],
