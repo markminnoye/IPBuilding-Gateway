@@ -71,6 +71,22 @@ async def test_decode_test_names_the_family_31_city() -> None:
     assert "dimmer.lissabon.status_reply" in result.render()
 
 
+def test_redaction_keeps_every_dialect_description() -> None:
+    """A message type such as dimmer.lissabon.* is not a hostname."""
+    from ipbuilding_debug.redact import redact_text
+
+    for dialect in DIALECTS:
+        assert redact_text(dialect.description) == dialect.description
+        for message_type in dialect.message_types:
+            assert redact_text(message_type) == message_type
+
+
+def test_redaction_still_removes_a_two_label_hostname() -> None:
+    from ipbuilding_debug.redact import redact_text
+
+    assert redact_text("gateway op dimmer.example") == "gateway op [adres]"
+
+
 def test_previous_ids_are_not_written_outside_the_alias() -> None:
     """Longer previous ids must not leak into docs, tests, or other modules."""
     watched = [segment for segment in legacy_segments() if len(segment) >= 4]

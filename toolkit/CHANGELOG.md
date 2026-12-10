@@ -3,6 +3,7 @@
 ## 1.0.0 — 2026-12-10
 
 - `decode_test` and the local decode in `capture_frames` recognise dimmer family 31 (`I0131…`) as the dialect Lissabon (`lissabon`, `dimmer.lissabon.*`). Reported in issue #58; not yet confirmed with a capture of our own.
+- The report no longer hides a dialect's message types as an address. `dimmer.lissabon.*` looked like a hostname to the redactor and came out as `[adres].*`. A module name followed by a known dialect id is now kept; real hostnames are still removed.
 - The two mDNS fallback tests no longer reach a real gateway on the developer's network. They announce a `.invalid` hostname that never resolves.
 
 ## 0.1.5 — 2026-11-15

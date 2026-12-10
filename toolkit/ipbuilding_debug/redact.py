@@ -441,12 +441,31 @@ def _ipv6_or_keep(match: re.Match[str]) -> str:
 def _host_or_keep(match: re.Match[str]) -> str:
     host = match.group(0)
     labels = host.split(".")
+    if _is_message_type_prefix(labels):
+        return host
     tld = labels[-1].lower()
     if tld == "local" or len(labels) >= 3:
         return "[adres]"
     if len(labels) == 2 and tld not in _FILE_TLDS:
         return "[adres]"
     return host
+
+
+_MESSAGE_MODULES = frozenset({"dimmer", "input", "relay"})
+
+
+def _is_message_type_prefix(labels: list[str]) -> bool:
+    """``dimmer.lissabon`` from ``dimmer.lissabon.*`` is a dialect, not a host.
+
+    Only a module name followed by a known dialect id is kept, so a real
+    two-label hostname is still removed.
+    """
+    from ipbuilding_debug.dialect import DIALECTS
+
+    if len(labels) != 2:
+        return False
+    module, dialect_id = (label.lower() for label in labels)
+    return module in _MESSAGE_MODULES and any(d.id == dialect_id for d in DIALECTS)
 
 
 def _plain_host(raw: Any) -> str:
