@@ -9,6 +9,7 @@ import pytest
 from ipbuilding_debug.dialect import (
     DIALECTS,
     KESSEL_LO,
+    LISSABON,
     TORHOUT,
     dialect_name,
     legacy_segments,
@@ -20,11 +21,13 @@ TOOLKIT = Path(__file__).resolve().parents[1]
 
 
 def test_ids_and_names_come_from_one_catalogue() -> None:
-    assert [item.name for item in DIALECTS] == ["Kessel-Lo", "Torhout"]
+    assert [item.name for item in DIALECTS] == ["Kessel-Lo", "Torhout", "Lissabon"]
     assert KESSEL_LO.id == "kessel-lo"
     assert TORHOUT.id == "torhout"
+    assert LISSABON.id == "lissabon"
     assert KESSEL_LO.message_types == ["dimmer.kessel-lo.*", "input.kessel-lo.*"]
     assert TORHOUT.message_types == ["*.torhout.*"]
+    assert LISSABON.message_types == ["dimmer.lissabon.*"]
     assert KESSEL_LO.id in KESSEL_LO.description
     assert TORHOUT.name in TORHOUT.description
 
@@ -32,8 +35,9 @@ def test_ids_and_names_come_from_one_catalogue() -> None:
 def test_legacy_segments_display_as_the_current_city() -> None:
     from ipbuilding_debug import dialect as dialect_mod
 
-    assert len(legacy_segments()) == len(DIALECTS)
+    assert legacy_segments()
     for segment, dialect in dialect_mod._LEGACY.items():
+        assert dialect in DIALECTS
         families = dialect.families or ("relay", "dimmer", "input")
         for family in families:
             incoming = f"{family}.{segment}.status_reply"
@@ -56,6 +60,31 @@ async def test_decode_test_names_the_city_and_hides_the_previous_id() -> None:
     blob = first.render() + second.render()
     for segment in legacy_segments():
         assert f".{segment}." not in blob
+
+
+@pytest.mark.asyncio
+async def test_decode_test_names_the_family_31_city() -> None:
+    """Issue #58: I0131199 was 'no decoder recognises this frame'."""
+    result = await decode_test("I0131199")
+    assert "Lissabon" in result.message
+    assert result.data["dialects"][0]["id"] == "lissabon"
+    assert "dimmer.lissabon.status_reply" in result.render()
+
+
+def test_redaction_keeps_every_dialect_description() -> None:
+    """A message type such as dimmer.lissabon.* is not a hostname."""
+    from ipbuilding_debug.redact import redact_text
+
+    for dialect in DIALECTS:
+        assert redact_text(dialect.description) == dialect.description
+        for message_type in dialect.message_types:
+            assert redact_text(message_type) == message_type
+
+
+def test_redaction_still_removes_a_two_label_hostname() -> None:
+    from ipbuilding_debug.redact import redact_text
+
+    assert redact_text("gateway op dimmer.example") == "gateway op [adres]"
 
 
 def test_previous_ids_are_not_written_outside_the_alias() -> None:

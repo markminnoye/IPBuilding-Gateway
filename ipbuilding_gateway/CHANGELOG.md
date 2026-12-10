@@ -3,17 +3,37 @@
 All notable changes to the IPBuilding Gateway add-on are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [1.10.1] - 2026-12-10
 
 ### Fixed
-- **Relay state no longer goes stale.** A wall button that switches a relay directly from the input module's own pairings never told the gateway, so Home Assistant could keep showing a relay as on after it went off. The gateway now re-reads every active relay channel (`I<CH>00`) every 5 minutes, and reports only channels that changed. Right after a wall-button event it reads only the outputs that button drives (`func1`/`func2` in the input module's `getButtons`), not the whole installation. New option `fieldbus.relay_refresh_interval` (seconds, default `300`, `0` = off).
-- **Dimmer level no longer goes stale either.** The same refresh now also re-reads every active dimmer channel (`I{ch}000000`), so a dimmer switched or dimmed from a wall button shows its real level in Home Assistant. Uses the same option.
+- **No more phantom dimmer channels.** An unexpected reply from a dimmer could create a channel the dimmer does not have. Such replies are now ignored.
+
+## [1.10.0] - 2026-12-10
+
+### Added
+- **Support for another dimmer generation.** Some dimmers answer in a format the gateway did not know. Their lamps now show their real level in Home Assistant, and the gateway confirms your commands to them. Switching a lamp on or off with the toggle action on these dimmers is not fixed yet.
+
+## [1.9.1] - 2026-12-03
+
+### Added
+- **Setting `fieldbus.relay_refresh_interval`.** How often (in seconds) the gateway checks the real state of every relay and dimmer. Default `300` (5 minutes); `0` turns it off.
+
+### Fixed
+- **Relays no longer stay stuck on "on" or "off".** When a relay was switched without the gateway seeing it (for example directly from a wall button), Home Assistant kept showing the old state until the add-on restarted. The gateway now checks every relay regularly and updates Home Assistant only when something changed.
+- **Dimmers show their real level.** The same check covers dimmers, so a dimmer switched or dimmed from a wall button shows its actual level in Home Assistant.
+- **A wall button's lamps update right away.** After a press, the gateway immediately checks the outputs that button controls, instead of waiting for the next regular check.
 
 ## [1.9.0] - 2026-11-15
 
 ### Added
-- **Per-dimmer perceptual curve (`dim_gamma`).** Each dimmer channel now supports a configurable `dim_gamma` (`0.5–5.0`, default `1.0` = linear) via `PATCH /api/v1/devices/{device_id}` and the Gateway Web UI (`Gamma` column). Commands map UI `%` to bus `%` via `dim_gamma`, and status updates (`I0154`, `state_changed`, `/api/v1/devices`) invert back to UI `%` so Home Assistant sliders stay in sync.
-- **Per-dimmer default transition (`default_fade`).** Each dimmer channel now supports a configurable `default_fade` (`0–255`, default `30` matching the IPBox) via `PATCH /api/v1/devices/{device_id}` and the Gateway Web UI (`Fade` column). `DIM`, `ON`, and `OFF` commands without an explicit `fade` parameter use the channel's `default_fade`.
+- **Per-dimmer perceptual curve (`dim_gamma`).** Each dimmer channel now supports a configurable `dim_gamma` (`1.0–3.5`, default `1.0` = linear) via `PATCH /api/v1/devices/{device_id}` and the Gateway Web UI (`Gamma` column). Commands map UI `%` to bus `%` via `dim_gamma`, and status updates (`I0154`, `state_changed`, `/api/v1/devices`) invert back to UI `%` so client sliders stay in sync.
+- **Per-dimmer default transition (`default_fade`).** Each dimmer channel now supports a configurable `default_fade` (`0–255`, default `30` ≈ 3 s, calibrated at ~0.1 s/unit) via `PATCH /api/v1/devices/{device_id}` and the Gateway Web UI (`Fade` column). `DIM`, `ON`, and `OFF` commands without an explicit `fade` parameter use the channel's `default_fade`.
+- **Gateway Web UI improvements.** Added instant hover-only `ⓘ` tooltips across all module tables, `Uitgang` (`<octet>.<block>.<pin>`) and 1-based `#N` channel/Device ID display, numeric input clamping (`Gamma`, `Fade`, `Max Watt`), and hid the unused `Max Watt` column on input modules.
+- **In-memory log ring buffer.** Added a short in-memory log ring for lookback.
+
+### Fixed
+- **Preserve dimmer `dim_gamma` and `default_fade` on module update.** `sync_channels_from_wire()` now preserves operator-configured `dim_gamma` and `default_fade` values when refreshing a dimmer module from `backupConfig`.
+- **Dimmer `S`/`C` fade & `start.sh` Bash 3.2 compatibility.**
 
 ## [1.8.1] - 2026-10-25
 

@@ -26,5 +26,6 @@ class Dialect:
 
 KESSEL_LO = Dialect("kessel-lo", "Kessel-Lo")
 TORHOUT = Dialect("torhout", "Torhout")
+LISSABON = Dialect("lissabon", "Lissabon")
 
-DIALECTS = (KESSEL_LO, TORHOUT)
+DIALECTS = (KESSEL_LO, TORHOUT, LISSABON)
