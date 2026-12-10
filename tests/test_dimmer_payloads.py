@@ -3,7 +3,7 @@
 import pytest
 
 from gateway.models import DimmerCommand
-from gateway.payloads.dialects import KESSEL_LO, TORHOUT
+from gateway.payloads.dialects import KESSEL_LO, LISSABON, TORHOUT
 from gateway.payloads.dimmer import (
     decode_dimmer_payload,
     decode_dimmer_status,
@@ -190,6 +190,45 @@ def test_decode_torhout_dimmer_idle_keepalive():
     assert "channel" not in parsed
     assert "level_percent" not in parsed
     assert decode_dimmer_status(b"I0115000") is None
+
+
+def test_decode_family_31_status_ch1_full():
+    """Issue #58: S1991030 → I0131199 (ch1 aan)."""
+    parsed = decode_dimmer_payload(b"I0131199")
+    assert parsed is not None
+    assert parsed["dialect_id"] == LISSABON.message_type("dimmer", "status_reply")
+    assert parsed["family"] == "dimmer_status_reply"
+    assert parsed["family_constant"] == "31"
+    assert parsed["channel"] == 1
+    assert parsed["level_percent"] == 100
+
+
+def test_decode_family_31_status_ch1_off():
+    """Issue #58: C1001030 → I0131100 (ch1 uit)."""
+    result = decode_dimmer_status(b"I0131100")
+    assert result is not None
+    assert result.family_constant == "31"
+    assert result.channel == 1
+    assert result.level_percent == 0
+
+
+def test_decode_family_31_idle_keepalive():
+    """Issue #58: I9900 → I0131999 is a keepalive, not channel 9."""
+    parsed = decode_dimmer_payload(b"I0131999")
+    assert parsed is not None
+    assert parsed["family"] == "dimmer_poll"
+    assert parsed["action"] == "idle"
+    assert parsed["dialect_id"] == LISSABON.message_type("dimmer", "idle_keepalive")
+    assert "channel" not in parsed
+    assert decode_dimmer_status(b"I0131999") is None
+
+
+def test_family_31_ch0_off_is_not_idle_sentinel():
+    """Family 31 follows family 54: 000 is ch0 off, only 999 is idle."""
+    result = decode_dimmer_status(b"I0131000")
+    assert result is not None
+    assert result.channel == 0
+    assert result.level_percent == 0
 
 
 def test_lab_dimmer_ch0_off_is_not_idle_sentinel():

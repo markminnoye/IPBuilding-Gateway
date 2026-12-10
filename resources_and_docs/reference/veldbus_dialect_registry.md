@@ -1,6 +1,6 @@
 # Veldbus dialect registry (UDP/1001)
 
-Last updated: 2026-10-08
+Last updated: 2026-12-10
 
 **Doel:** één canonieke lijst van **wire-dialecten** die we op UDP/1001 hebben gezien, met **implementatiestatus** in `gateway/payloads/` (Python) en sync naar embedded (C++ handmatig).
 
@@ -16,6 +16,8 @@ Last updated: 2026-10-08
 **Kessel-Lo** (`kessel-lo`) is de referentiegeneratie: dimmer-antwoorden met family `54` (`I0154…`, idle-sentinel `999`), input-typebyte `0x2d` en idle-family `0x52` (14 bytes), relaisstatus `0100` aan / `0000` uit (firmware rond 5.x).
 
 **Torhout** (`torhout`) is de oudere generatie: dimmer-antwoorden met family `15` (`I0115…`, idle-sentinel `000`), input-typebyte `0x01` en idle-family `0x28` (13 bytes). Een relais bevestigt `S`/`C` met een echo waarvan de prefix de toestand draagt; een statuspoll gebruikt de prefix `00` uit / `01` aan (`0015` / `0115`).
+
+**Lissabon** (`lissabon`) is een dimmer-generatie met family `31` (`I0131…`, idle-sentinel `999`), gemeld door een tester in [issue #58](https://github.com/markminnoye/IPBuilding-Gateway/issues/58). De waarde-codes volgen Kessel-Lo en een commando wordt met een statusframe bevestigd. Nog niet met een eigen opname bevestigd. Relais- en inputmodules van die installatie (`input.lissabon.*`, `relay.lissabon.*`) zijn niet waargenomen; de gateway kent alleen `dimmer.lissabon.*`.
 
 **Code-locaties:**
 | Module | Python | Tests |
@@ -47,6 +49,8 @@ Last updated: 2026-10-08
 | `dimmer.torhout.status_reply` | Torhout 8×0-10V | dimmer→hub op poll | `I0115184` = ch1 84 % | ✅ sinds gw **1.6.5** (family `15`) | — | [2026-08-24](../evidence/2026-08-24_jan_nolf_field_test.md) §5.2 · [spec](../../docs/superpowers/specs/2026-08-25-torhout-dialect-decode-design.md) |
 | `dimmer.torhout.command_echo` | Torhout 8×0-10V | dimmer→hub na S/C | `S1231030` → `S1231030` (letterlijke echo; fade `030`. Andere fades, bv. `S0991000`, moeten ook decoderen) | ✅ sinds gw **1.6.5** (echo = state-bron) | — | idem §5.3 |
 | `dimmer.torhout.idle_keepalive` | Torhout 8×0-10V | dimmer→hub op `I9900` | `I0115000` | ✅ sinds gw **1.6.5** (family-15 sentinel, geen overwrite) | — | idem §5.2 |
+| `dimmer.lissabon.status_reply` | onbekend dimmermodel (tester) | dimmer→hub na S/C | `S1991030` → `I0131199` (ch1 100 %), `C1001030` → `I0131100` (ch1 uit) | ✅ family `31` | — | [issue #58](https://github.com/markminnoye/IPBuilding-Gateway/issues/58) (niet zelf bevestigd) |
+| `dimmer.lissabon.idle_keepalive` | idem | dimmer→hub op `I9900` | `I0131999` | ✅ family-31 sentinel, geen overwrite | — | idem |
 | `input.kessel-lo.button_event` | IP1100PoE / IP040x (Kessel-Lo) | input→hub | `B-…E` type `0x2d` | ✅ | — | Sprint 5 |
 | `input.torhout.button_event` | IP040x (Torhout) | input→hub | `B…E` type `0x01`, zelfde 13-byte layout | ✅ sinds gw **1.7.0** | — | [2026-08-29 log](../evidence/2026-08-24_jan_nolf_field_test.md) |
 | `input.unknown.button_event` | onbekend typebyte | input→hub | `B<type>…E` | ✅ gerouteerd + 1× WARNING | — | spec 2026-08-30 |
@@ -137,7 +141,7 @@ RX  C060000000
 | Idle | poll `I9900` → `I0154999` |
 | Status poll | `I{ch}000000` (8 bytes) → `I0154{ch}{vv}` |
 
-**Implementatie:** `_DIMMER_REPLY_RE = ^I01(?P<family>54|15)(?P<value_code>\d{3})$` — family `54` = `dimmer.kessel-lo.status_reply`.
+**Implementatie:** `_DIMMER_REPLY_RE = ^I01(?P<family>54|15|31)(?P<value_code>\d{3})$` — family `54` = `dimmer.kessel-lo.status_reply`.
 
 ### `dimmer.torhout.*` (Torhout 8×0-10V)
 
@@ -168,6 +172,28 @@ Voorbeelden uit log 2026-08-24 (poll ch0–3):
 **Command-echo (D0.1-analogon):** letterlijke `S…1{fff}` / `C…1{fff}` van een dimmer-IP is state-bron (`dimmer.torhout.command_echo`). Voorbeeld uit 2026-08-24: `S1231030` (fade `030`). De decoder moet elke driedelige fade accepteren, niet alleen `030`. Prefix `C` → `level_percent: 0`. `encode_dim_off` stuurt waarde `00` en fade `000` (`C<ch>001000`); oudere frames `C<ch>991030` blijven cut met fade `030`.
 
 **Implementatie:** `_DIMMER_REPLY_RE` family `(54|15)`; idle `000` alleen bij family `15`; registry behandelt `dimmer_command` van een dimmer-IP als STATE.
+
+### `dimmer.lissabon.*` (family `31`, gemeld in issue #58)
+
+| Aspect | Formaat |
+|--------|---------|
+| Hub command | **Zelfde** Kessel-Lo hub-dialect (`[S\|C]{ch}{vv}1{fff}`) volgens de tester |
+| Status reply RX | **`I0131{ch}{vv}`** — family constant **`31`**, waarde-codes zoals Kessel-Lo |
+| Ack na commando | statusframe, zoals Kessel-Lo (geen echo) |
+| Idle keepalive | `I9900` → `I0131999` |
+
+Frames uit het issue (gateway v1.9.1 bij de tester):
+
+| TX | RX | Lezing |
+|----|----|--------|
+| `S1991030` | `I0131199` | ch1 100 % |
+| `C1001030` | `I0131100` | ch1 uit |
+| `T1991000` | `I0131199` | ch1 100 %, ook bij een tweede `T1991000` (lamp ging niet uit) |
+| `I9900` | `I0131999` | keepalive |
+
+**Open:** de tester meldt dat `T1991001` (fade `001`, zoals de oude IPBuilding-database) wel schakelt en `T1991000` niet. `encode_dim_toggle` stuurt nog `T<ch>991000` voor elke familie; niet aangepast zonder eigen opname. Idle `999` is gekozen omdat `I0131999` als kanaal 9 geen geldige lezing is.
+
+**Implementatie:** `_DIMMER_REPLY_RE` family `(54|15|31)`; idle `999` bij family `31`.
 
 ---
 

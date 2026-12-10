@@ -17,6 +17,10 @@ from ipbuilding_debug.server import build_server
 from ipbuilding_debug.session import GatewaySession
 from ipbuilding_debug.tools import connection_status
 
+# Tests that dial the mDNS hostname use a name that can never resolve
+# (RFC 2606), so a gateway on the developer's network cannot answer.
+_UNRESOLVABLE = "ipbgw-test.invalid"
+
 
 def _loopback() -> str:
     return str(ipaddress.IPv4Address(0x7F000001))
@@ -109,8 +113,10 @@ async def test_mdns_loopback_falls_through_to_the_configured_host() -> None:
     gateway = FakeGateway(remote_debugging=True, capabilities=["log_stream"])
     await gateway.start()
 
+    # A .invalid name never resolves. With ipbgw.local a real gateway on the
+    # developer's network answered and the test connected to it.
     async def browser() -> MdnsSighting:
-        return MdnsSighting(hostname="ipbgw.local.", port=8080, addresses=(loopback,))
+        return MdnsSighting(hostname=f"{_UNRESOLVABLE}.", port=8080, addresses=(loopback,))
 
     session = GatewaySession(
         f"localhost:{gateway.port}",
@@ -132,7 +138,7 @@ async def test_mdns_loopback_falls_through_to_the_configured_host() -> None:
     skipped = [item for item in result.data["tried"] if item.get("host") == loopback]
     assert skipped
     assert all(item.get("result") == "skipped_loopback" for item in skipped)
-    assert "ipbgw.local" in {item.get("host") for item in result.data["tried"]}
+    assert _UNRESOLVABLE in {item.get("host") for item in result.data["tried"]}
 
 
 @pytest.mark.asyncio
@@ -140,7 +146,7 @@ async def test_mdns_loopback_and_unreachable_explains_what_was_tried() -> None:
     loopback = _loopback()
 
     async def browser() -> MdnsSighting:
-        return MdnsSighting(hostname="ipbgw.local.", port=8080, addresses=(loopback,))
+        return MdnsSighting(hostname=f"{_UNRESOLVABLE}.", port=8080, addresses=(loopback,))
 
     session = GatewaySession(
         f"localhost:{_closed_port()}",
@@ -159,7 +165,7 @@ async def test_mdns_loopback_and_unreachable_explains_what_was_tried() -> None:
     assert result.data["kind"] == "unreachable"
     assert "loopback" in result.message
     assert "overgeslagen" in result.message
-    assert "ipbgw.local" in result.message
+    assert _UNRESOLVABLE in result.message
     assert "Configure" in result.message
     assert "homeassistant.local" in result.message
     assert loopback in result.message
