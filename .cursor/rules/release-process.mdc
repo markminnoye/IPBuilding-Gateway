@@ -1,5 +1,5 @@
 ---
-description: Release tagging — codex-review, customer-facing CHANGELOG (Added/Changed/Fixed/Removed), and version bump before git tag
+description: Release tagging — code review, customer-facing CHANGELOG (Added/Changed/Fixed/Removed), and version bump before git tag
 globs:
   - ipbuilding_gateway/config.yaml
   - ipbuilding_gateway/CHANGELOG.md
@@ -38,8 +38,8 @@ Apply when the user or task involves:
 
 ## Verplichte flow vóór `git tag`
 
-1. Run `/codex-review` (skill: `BenedictKing/codex-review`) on uncommitted changes or the latest commit.
-   - Confirm the generated CHANGELOG entry matches the intended change.
+1. Run `/code-review` (built into Claude Code) on the release diff: the PR (`/code-review <PR#>`) or the branch.
+   - Fix or consciously skip each finding before tagging.
 2. Update `ipbuilding_gateway/CHANGELOG.md` with the entry under the correct version section.
    - **Customer-facing taal.** Beschrijf wat de gebruiker merkt, niet hoe het werkt.
    - Gebruik de Keep-a-Changelog headers: `### Added`, `### Changed`, `### Fixed`, `### Removed`. Sla over wat niet van toepassing is.
@@ -56,9 +56,3 @@ Apply when the user or task involves:
 
 - Do not rely on push to `main` for builds — `builder.yaml` runs only on `v*.*.*` tags.
 - Do not expect PR CI builds for the add-on image.
-
-## Codex-review (lokaal, niet in CI)
-
-The BenedictKing/codex-review skill is a local editor tool (Node + Codex CLI + OpenAI key), not suitable for GitHub Actions.
-
-Install: `npx skills add https://github.com/BenedictKing/codex-review --skill codex-review`

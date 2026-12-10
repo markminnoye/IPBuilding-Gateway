@@ -3,6 +3,11 @@
 All notable changes to the IPBuilding Gateway add-on are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.10.1] - 2026-12-10
+
+### Fixed
+- **No more phantom dimmer channels.** An unexpected reply from a dimmer could create a channel the dimmer does not have. Such replies are now ignored.
+
 ## [1.10.0] - 2026-12-10
 
 ### Added
