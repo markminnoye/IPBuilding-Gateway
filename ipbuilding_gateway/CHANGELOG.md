@@ -3,10 +3,10 @@
 All notable changes to the IPBuilding Gateway add-on are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [1.10.0] - 2026-12-10
 
 ### Added
-- **Dimmer family 31 (dialect `lissabon`).** Replies `I0131{ch}{vv}` now decode as dimmer status (same value codes as family 54), so the state of these dimmers shows up and command replies land on the right channel. `I0131999` is treated as a keepalive and does not overwrite a channel. Reported in issue #58; not yet confirmed with a capture of our own. The toggle command is unchanged.
+- **Support for another dimmer generation.** Some dimmers answer in a format the gateway did not know. Their lamps now show their real level in Home Assistant, and the gateway confirms your commands to them. Switching a lamp on or off with the toggle action on these dimmers is not fixed yet.
 
 ## [1.9.1] - 2026-12-03
 
