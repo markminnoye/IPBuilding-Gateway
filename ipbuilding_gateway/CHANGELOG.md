@@ -3,6 +3,13 @@
 All notable changes to the IPBuilding Gateway add-on are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.10.2] - 2026-12-23
+
+### Fixed
+- **The toggle action works on the newly supported dimmer generation.** These dimmers confirmed a toggle but left the lamp as it was. The lamp now switches on and off.
+- **Instant changes on older and newly supported dimmers.** These dimmers ignored a command without a transition. The gateway now sends the shortest transition they accept.
+- **Home Assistant shows what a dimmer really did.** After each dimmer command the gateway checks the real level once the transition is over, and corrects Home Assistant when the dimmer did not carry out the command.
+
 ## [1.10.1] - 2026-12-10
 
 ### Fixed
