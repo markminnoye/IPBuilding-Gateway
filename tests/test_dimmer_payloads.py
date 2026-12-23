@@ -12,6 +12,8 @@ from gateway.payloads.dimmer import (
     encode_dim_start,
     encode_dim_stop,
     encode_dim_toggle,
+    dimmer_reply_for_channel,
+    fade_for_family,
     encode_dimmer_status_poll,
 )
 
@@ -275,10 +277,58 @@ def test_decode_dimmer_status_poll_query():
 # (`resources_and_docs/evidence/2026-06-22_dimmer_p2p_hold_dim_capture.md`).
 
 def test_encode_dim_toggle():
-    """``T<ch>991000`` — short-press toggle; ``99`` value field is a placeholder."""
-    assert encode_dim_toggle(0) == b"T0991000"
-    assert encode_dim_toggle(1) == b"T1991000"
-    assert encode_dim_toggle(7) == b"T7991000"
+    """``T<ch>991001`` — speed 001: family 31 does not act on 000 (SR-198)."""
+    assert encode_dim_toggle(0) == b"T0991001"
+    assert encode_dim_toggle(1) == b"T1991001"
+    assert encode_dim_toggle(7) == b"T7991001"
+
+
+@pytest.mark.parametrize(
+    ("wire", "fade"), [(b"T1991000", 0), (b"T1991001", 1), (b"T1991030", 30)]
+)
+def test_decode_toggle_accepts_any_speed(wire: bytes, fade: int):
+    parsed = decode_dimmer_payload(wire)
+    assert parsed is not None
+    assert parsed["family"] == "input_p2p_toggle"
+    assert parsed["channel"] == 1
+    assert parsed["fade"] == fade
+
+
+@pytest.mark.parametrize(
+    ("fade", "family", "expected"),
+    [
+        (0, "31", 1),
+        (0, "15", 1),
+        (0, "54", 0),
+        (0, None, 0),
+        (30, "31", 30),
+        (255, "15", 255),
+    ],
+)
+def test_fade_for_family(fade: int, family: str | None, expected: int):
+    """Families 31 and 15 do not act on fade 000; 001 is the fastest they take."""
+    assert fade_for_family(fade, family) == expected
+
+
+@pytest.mark.parametrize(
+    ("data", "accepted"),
+    [
+        (b"I0154280", True),
+        (b"I0131299", True),
+        (b"S2801030", True),  # family 15 echoes the command
+        (b"I0154120", False),
+        (b"C1001030", False),
+        (b"something new", True),
+    ],
+)
+def test_reply_for_another_channel_is_not_the_answer(data: bytes, accepted: bool):
+    assert dimmer_reply_for_channel(2)(data) is accepted
+
+
+@pytest.mark.parametrize("bad", [False, 0.0, "0", -1, 256])
+def test_fade_for_family_leaves_invalid_values_for_the_encoder(bad):
+    with pytest.raises((TypeError, ValueError)):
+        encode_dim_off(1, fade_for_family(bad, "31"))
 
 
 def test_encode_dim_start():

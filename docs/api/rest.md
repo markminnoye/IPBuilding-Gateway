@@ -410,12 +410,12 @@ Any other field (e.g. `ip`, `mac`, `type`, `hold_threshold_s`, `multi_press`) re
 | `ON` | Relay or dimmer | -- | Relay: on. Dimmer: 100 % (`S<ch>991<fade>`, default fade `000`) |
 | `OFF` | Relay or dimmer | -- | Relay: off. Dimmer: cut (`C<ch>001<fade>`, default fade `000`) |
 | `PULSE` | Relay | -- | |
-| `TOGGLE` | Relay or dimmer | -- | Relay: toggle. Dimmer: `T<ch>991000` (last stored level, not 100 %) |
+| `TOGGLE` | Relay or dimmer | -- | Relay: toggle. Dimmer: `T<ch>991001` (last stored level, not 100 %) |
 | `DIM` | Dimmer | `0-100` (0 = off) | `0` → `C<ch>001<fade>`; `1-100` → `S<ch><val>1<fade>` (`99` = 100 %) |
 | `DIM_START` | Dimmer | -- | `D<ch>001003` (hold start, no reply) |
 | `DIM_STOP` | Dimmer | -- | `D<ch>001000` (hold stop) |
 
-`fade` is optional on dimmer `DIM`, `ON`, and `OFF`. Omit it or send `0` for an instant change (the wall-button speed). `1`–`255` lengthens the ramp. A value below `0`, above `255`, or not an integer is rejected with `400` `invalid_fade` and is not sent. About 0.2 s per unit is an estimate from 16 Oct 2026; `010` was an outlier. The exact scale and mid-level fades are unmeasured. The leading `1` before the three fade digits has an unknown meaning. The module replies at once with the end level, so reported state runs ahead of the lamp during a fade. There is no per-channel fade setting, and Home Assistant `transition` is not wired. `fade` on a relay, `TOGGLE`, `DIM_START`, or `DIM_STOP` is ignored.
+`fade` is optional on dimmer `DIM`, `ON`, and `OFF`. Omit it or send `0` for an instant change (the wall-button speed). `1`–`255` lengthens the ramp. A value below `0`, above `255`, or not an integer is rejected with `400` `invalid_fade` and is not sent. About 0.2 s per unit is an estimate from 16 Oct 2026; `010` was an outlier. The exact scale and mid-level fades are unmeasured. The leading `1` before the three fade digits has an unknown meaning. The module replies at once with the end level, so reported state runs ahead of the lamp during a fade. After a dimmer command the gateway reads the real level back once the ramp should be over (about 1 s after an instant change, about 5 s after `TOGGLE`, about 10 s at fade 30) and corrects the state when it differs from what the module answered. Dimmers of reply family `15` and `31` do not act on fade `000`; the gateway sends `001` there instead of `0`. There is no per-channel fade setting, and Home Assistant `transition` is not wired. `fade` on a relay, `TOGGLE`, `DIM_START`, or `DIM_STOP` is ignored.
 
 **Response 200:** the gateway accepted and sent the command. A missing field-bus reply is still `ok: true`. It is not an error.
 

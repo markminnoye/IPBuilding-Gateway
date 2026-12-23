@@ -61,9 +61,13 @@ replaces the hub it becomes the source of these frames, so this dialect is both
 downstream button control (see ``encode_dim_toggle`` / ``encode_dim_start`` /
 ``encode_dim_stop`` and the ``TOGGLE`` / ``DIM_START`` / ``DIM_STOP`` API actions).
 
-Command frames (the trailing digits are not the hub fade field):
+Command frames (the trailing digits of ``D`` are not a fade):
 
-- ``T<channel><value>1000`` — toggle (short press; module uses last-level memory)
+- ``T<channel><value>1<fade>`` — toggle (short press; module uses last-level
+  memory). The input module sends ``000``. The gateway sends ``001``: family 31
+  answers ``T…1000`` with the new level but does not switch the lamp (SR-198),
+  while ``T…1001`` works there and on family 54. On family 54 ``030`` visibly
+  delays the lamp, so these digits are a speed as well.
 - ``D<channel><value>1003`` — dim hold start (auto-direction; no ack from dimmer)
 - ``D<channel><value>1000`` — dim hold stop (dimmer replies ``I0154<ch><vv>``)
 
@@ -76,7 +80,7 @@ Evidence: ``resources_and_docs/evidence/2026-06-22_dimmer_p2p_hold_dim_capture.m
 from __future__ import annotations
 
 import re
-from typing import Any
+from typing import Any, Callable
 
 from gateway.models import DimmerCommand, DimmerStatus
 from gateway.payloads.dialects import KESSEL_LO, LISSABON, TORHOUT
@@ -111,7 +115,9 @@ _DIMMER_IDLE_DIALECT_BY_FAMILY = {
 # Default fade is 000. Older frames used 030.
 
 # Input-module peer-to-peer dialect (IP1100PoE → IP0300PoE, observed only).
-_INPUT_TOGGLE_RE = re.compile(r"^T(?P<channel>\d)(?P<dimmax>\d{2})1000$")
+_INPUT_TOGGLE_RE = re.compile(
+    r"^T(?P<channel>\d)(?P<dimmax>\d{2})1(?P<fade>\d{3})$"
+)
 _INPUT_DIM_START_RE = re.compile(r"^D(?P<channel>\d)(?P<dimmax>\d{2})1003$")
 _INPUT_DIM_STOP_RE = re.compile(r"^D(?P<channel>\d)(?P<dimmax>\d{2})1000$")
 
@@ -219,6 +225,7 @@ def decode_dimmer_payload(data: bytes) -> dict[str, Any] | None:
             "family": "input_p2p_toggle",
             "channel": int(m.group("channel")),
             "dimmax": int(m.group("dimmax")),
+            "fade": int(m.group("fade")),
             "raw": text,
         }
 
@@ -256,6 +263,21 @@ def decode_dimmer_status(data: bytes) -> DimmerStatus | None:
     )
 
 
+def dimmer_reply_for_channel(channel: int) -> Callable[[bytes], bool]:
+    """Return a predicate for the reply to a command on ``channel``.
+
+    Rejects a status reply or echo that names another channel, such as the
+    answer to a level read that is under way. Anything else is accepted, so
+    a reply format the gateway does not know still counts as an answer.
+    """
+
+    def _match(data: bytes) -> bool:
+        parsed = decode_dimmer_payload(data)
+        return not parsed or parsed.get("channel") in (None, channel)
+
+    return _match
+
+
 def encode_dimmer_status_poll(channel: int) -> bytes:
     """Encode hub→dimmer on-demand status read: ``I{ch}000000``.
 
@@ -284,6 +306,25 @@ def _fade_digits(fade: int) -> str:
     return f"{fade:03d}"
 
 
+# Speed of the gateway's toggle, see the module docstring.
+DIM_TOGGLE_FADE = 1
+
+# These families acknowledge a frame with fade 000 but do not execute it.
+_FADE_ZERO_IGNORED_FAMILIES = frozenset({"15", "31"})
+
+
+def fade_for_family(fade: int, family: str | None) -> int:
+    """Return ``fade``, raised from 0 to 1 for modules that ignore ``000``.
+
+    ``family`` is the reply family the module was last seen with, ``None``
+    when unknown. Anything but the integer 0 is returned unchanged, so an
+    invalid fade is still rejected by the encoder.
+    """
+    if type(fade) is int and fade == 0 and family in _FADE_ZERO_IGNORED_FAMILIES:
+        return 1
+    return fade
+
+
 def encode_dim_command(cmd: DimmerCommand, fade: int = 0) -> bytes:
     """Encode hub→dimmer DIM: ``S<ch><value_code>1<fade>``.
 
@@ -304,14 +345,15 @@ def encode_dim_off(channel: int, fade: int = 0) -> bytes:
 
 
 def encode_dim_toggle(channel: int) -> bytes:
-    """Encode hub→dimmer button toggle: T<ch>991000.
+    """Encode hub→dimmer button toggle: T<ch>991001.
 
     Short-press semantics: the module flips between off and the last
     non-zero level stored in its local memory. The ``99`` value field is a
     fixed placeholder — the dimmer ignores it for this dialect and replies
-    with ``I0154<ch><VV>`` reporting the new level.
+    with ``I01<family><ch><VV>`` reporting the new level. That reply is the
+    target, not proof that the lamp moved.
     """
-    return f"T{channel}991000".encode("ascii")
+    return f"T{channel}991{_fade_digits(DIM_TOGGLE_FADE)}".encode("ascii")
 
 
 def encode_dim_start(channel: int) -> bytes:

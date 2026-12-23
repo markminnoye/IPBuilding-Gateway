@@ -39,6 +39,9 @@ from gateway.udp_bus import UDPBus, format_payload
 
 log = logging.getLogger(__name__)
 
+# Wait before the second attempt when a readback got no usable reply.
+_READBACK_RETRY_S = 5.0
+
 
 def _relay_status_predicate(
     expected_channel: int,
@@ -316,6 +319,18 @@ async def sweep_dimmer_states(
     return updated
 
 
+def dimmer_settle_s(fade: int) -> float:
+    """Seconds after a dimmer command until its level is read back.
+
+    A ramp takes up to ``3.8 + 0.17 × fade`` seconds for 100→0 % (calibration
+    2026-11-15). It is not known whether a status query during a ramp returns
+    the target or the level on the way, so the read waits until the ramp is
+    over, plus one second.
+    """
+    ramp = 3.8 + 0.17 * fade if fade > 0 else 0.0
+    return ramp + 1.0
+
+
 def button_output_targets(
     buttons: Iterable[dict[str, Any]] | None,
     button_id: str,
@@ -357,7 +372,10 @@ class ActuatorStateRefresher:
     seconds.  :meth:`request_channels` (called on wall-button events, which
     may have switched an output peer-to-peer) reads only the given
     channels, ``after_event_delay_s`` seconds later (default 0: at once).
-    :meth:`request_refresh` schedules a full sweep the same way.  Reads
+    :meth:`request_refresh` schedules a full sweep the same way.
+    :meth:`dimmer_commanded` reads one dimmer channel back once a command
+    should have finished: a dimmer answers with the target level at once,
+    also when it does not execute the command (SR-198).  Reads
     never overlap.  Channel changes reach subscribers through the
     registry's state-changed callbacks.
     """
@@ -385,6 +403,7 @@ class ActuatorStateRefresher:
         self._pending_task: asyncio.Task[None] | None = None
         self._pending_waiting = False
         self._targeted_tasks: set[asyncio.Task[None]] = set()
+        self._readback_tasks: dict[tuple[str, int], asyncio.Task[None]] = {}
 
     async def start(self) -> None:
         if self._interval_s > 0 and self._periodic_task is None:
@@ -392,7 +411,12 @@ class ActuatorStateRefresher:
             log.info("Relay/dimmer status refresh every %.0fs", self._interval_s)
 
     async def stop(self) -> None:
-        for task in (self._periodic_task, self._pending_task, *self._targeted_tasks):
+        for task in (
+            self._periodic_task,
+            self._pending_task,
+            *self._targeted_tasks,
+            *self._readback_tasks.values(),
+        ):
             if task is not None:
                 task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
@@ -400,6 +424,7 @@ class ActuatorStateRefresher:
         self._periodic_task = None
         self._pending_task = None
         self._targeted_tasks.clear()
+        self._readback_tasks.clear()
 
     def request_channels(self, targets: Collection[tuple[str, int]]) -> None:
         """Read only these ``(module_ip, channel)`` outputs, at once."""
@@ -408,6 +433,36 @@ class ActuatorStateRefresher:
         task = asyncio.create_task(self._targeted_refresh(set(targets)))
         self._targeted_tasks.add(task)
         task.add_done_callback(self._targeted_tasks.discard)
+
+    def dimmer_commanded(
+        self, module_ip: str, channel: int, fade: int | None
+    ) -> None:
+        """Read a dimmer channel back once the command just sent has settled.
+
+        A newer command on the same channel replaces a pending read. ``fade``
+        ``None`` means the lamp keeps ramping until a stop command (hold
+        start): the pending read is dropped and none is scheduled.
+        """
+        target = (module_ip, channel)
+        pending = self._readback_tasks.pop(target, None)
+        if pending is not None:
+            pending.cancel()
+        if fade is None:
+            return
+        task = asyncio.create_task(self._dimmer_readback(target, fade))
+        self._readback_tasks[target] = task
+
+    async def _dimmer_readback(self, target: tuple[str, int], fade: int) -> None:
+        try:
+            await asyncio.sleep(dimmer_settle_s(fade))
+            if not await self.refresh_now({target}):
+                await asyncio.sleep(_READBACK_RETRY_S)
+                await self.refresh_now({target})
+        except Exception:
+            log.warning("Status read after dimmer command failed", exc_info=True)
+        finally:
+            if self._readback_tasks.get(target) is asyncio.current_task():
+                del self._readback_tasks[target]
 
     def request_refresh(self) -> None:
         """Schedule one sweep after ``after_event_delay_s`` (debounced)."""

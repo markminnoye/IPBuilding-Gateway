@@ -569,7 +569,7 @@ class TestDimmerDownstreamCommands:
 
     @pytest.mark.asyncio
     async def test_dim_toggle_sends_t_frame_and_tracks_channel(self) -> None:
-        """TOGGLE → ``T<ch>991000``; ``track_dimmer_channel`` called."""
+        """TOGGLE → ``T<ch>991001``; ``track_dimmer_channel`` called."""
         import asyncio
         from gateway.device_registry import DeviceKey, DimmerState
 
@@ -592,7 +592,7 @@ class TestDimmerDownstreamCommands:
         assert ok is True
         assert error is None
         api._bus.send_command.assert_called_once_with(
-            "10.10.1.40", b"T1991000", expect_reply=True,
+            "10.10.1.40", b"T1991001", expect_reply=True,
         )
 
     @pytest.mark.asyncio
@@ -648,6 +648,90 @@ class TestDimmerDownstreamCommands:
             "10.10.1.40", b"D0001000", expect_reply=True,
         )
         api._bus.correlate_reply.assert_called_once()
+
+    @staticmethod
+    def _dimmer_api():
+        from unittest.mock import AsyncMock
+
+        inst = _make_installation([
+            {
+                "ip": "10.10.1.40", "type": "dimmer", "mac": "00:24:77:52:9e:a8",
+                "channels": [{"ch": 1, "name": "Bureau", "active": True, "max_watt": 100}],
+            }
+        ])
+        api = _make_api(inst)
+        api._bus.last_send_ts = 0.0
+        api._bus.send_command = AsyncMock()
+        api._bus.correlate_reply = AsyncMock(return_value=None)
+        return api
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("idle", "action", "value", "wire"),
+        [
+            (b"I0131999", "ON", None, b"S1991001"),
+            (b"I0131999", "OFF", None, b"C1001001"),
+            (b"I0131999", "DIM", 50, b"S1501001"),
+            (b"I0115000", "DIM", 50, b"S1501001"),
+            (b"I0154999", "DIM", 50, b"S1501000"),
+            (None, "DIM", 50, b"S1501000"),
+        ],
+    )
+    async def test_fade_zero_uses_the_fastest_speed_the_module_takes(
+        self, idle: bytes | None, action: str, value: int | None, wire: bytes
+    ) -> None:
+        from gateway.udp_bus import UDPPacket
+
+        api = self._dimmer_api()
+        if idle is not None:
+            api._registry.handle_packet(UDPPacket(
+                data=idle, src_ip="10.10.1.40", src_port=1001,
+                dst_ip="", dst_port=0, monotonic_ts=0.0,
+            ))
+        ok, _ = await api._execute_command("10.10.1.40-1", action, value, fade=0)
+        assert ok is True
+        assert api._bus.send_command.call_args.args[1] == wire
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("action", "value", "fade", "reported"),
+        [
+            ("DIM", 50, 60, 60),
+            ("ON", None, None, 30),
+            ("OFF", None, 0, 0),
+            ("TOGGLE", None, None, 1),
+            ("DIM_STOP", None, None, 0),
+            ("DIM_START", None, None, None),
+        ],
+    )
+    async def test_dimmer_command_is_reported_for_readback(
+        self, action: str, value: int | None, fade: int | None, reported: int | None
+    ) -> None:
+        """No reply arrives here: the readback must still be requested."""
+        api = self._dimmer_api()
+        calls: list[tuple[str, int, int | None]] = []
+        api.set_dimmer_command_hook(lambda *a: calls.append(a))
+        await api._execute_command("10.10.1.40-1", action, value, fade=fade)
+        assert calls == [("10.10.1.40", 1, reported)]
+
+    @pytest.mark.asyncio
+    async def test_command_is_not_confirmed_by_another_channel(self) -> None:
+        """A readback of ch2 may land while the reply for ch1 is awaited."""
+        api = self._dimmer_api()
+        await api._execute_command("10.10.1.40-1", "ON", None)
+        predicate = api._bus.correlate_reply.call_args.kwargs["predicate"]
+        assert predicate(b"I0154199") is True
+        assert predicate(b"I0154220") is False
+
+    @pytest.mark.asyncio
+    async def test_failed_send_requests_no_readback(self) -> None:
+        api = self._dimmer_api()
+        api._bus.send_command.side_effect = OSError("no route")
+        calls: list[tuple[str, int, int | None]] = []
+        api.set_dimmer_command_hook(lambda *a: calls.append(a))
+        ok, _ = await api._execute_command("10.10.1.40-1", "ON", None)
+        assert ok is False
+        assert calls == []
 
     @pytest.mark.asyncio
     async def test_dim_defaults_to_module_default_fade(self) -> None:

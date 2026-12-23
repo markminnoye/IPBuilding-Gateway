@@ -834,6 +834,116 @@ class TestDimmerRefresh:
         assert result == 0
         cb.assert_not_called()
 
+    @pytest.mark.parametrize(
+        ("fade", "seconds"), [(0, 1.0), (30, 9.9), (60, 15.0)]
+    )
+    def test_settle_time_covers_the_calibrated_ramp(
+        self, fade: int, seconds: float
+    ) -> None:
+        """100→0 % took 9.0 s at fade 30 and 13.9 s at 60 (2026-11-15)."""
+        from gateway.state_poll import dimmer_settle_s
+
+        assert dimmer_settle_s(fade) == pytest.approx(seconds)
+
+    @staticmethod
+    async def _run_readback(monkeypatch, drive) -> tuple[list[bytes], int | None]:
+        """Run ``drive`` on a refresher; settle time is 10 ms per fade unit."""
+        import asyncio
+
+        import gateway.state_poll as state_poll
+
+        monkeypatch.setattr(state_poll, "dimmer_settle_s", lambda fade: fade / 100)
+        registry = DeviceRegistry()
+        registry.register_module(_DIMMER_IP, DeviceType.DIMMER)
+        key = DeviceKey(DeviceType.DIMMER, _DIMMER_IP, 1)
+        # The module answered a toggle with "off" but the lamp stayed on.
+        registry.seed_dimmer_state(key, 0)
+        bus = UDPBus(GatewayConfig(simulated_mode=True, reply_timeout_ms=200))
+        bus.register_simulated_reply(b"I1000000", b"I0131199")
+        sent: list[bytes] = []
+        orig_send = bus.send_command
+
+        async def _spy(ip, payload, *a, **kw):
+            sent.append(payload)
+            return await orig_send(ip, payload, *a, **kw)
+
+        bus.send_command = _spy  # type: ignore[method-assign]
+        inst = _dimmer_installation([1, 2])
+        refresher = state_poll.ActuatorStateRefresher(
+            bus, registry, lambda: inst, interval_s=0, inter_query_delay_s=0,
+        )
+        await bus.start()
+        try:
+            await drive(refresher)
+            await asyncio.sleep(0.15)
+        finally:
+            await refresher.stop()
+            await bus.stop()
+        state = registry.get_dimmer_state(key)
+        queries = [p for p in sent if p.endswith(b"000000")]
+        return queries, state.level_percent if state else None
+
+    @pytest.mark.asyncio
+    async def test_command_readback_corrects_an_unexecuted_command(
+        self, monkeypatch
+    ) -> None:
+        async def drive(refresher) -> None:
+            refresher.dimmer_commanded(_DIMMER_IP, 1, 1)
+
+        sent, level = await self._run_readback(monkeypatch, drive)
+        assert sent == [b"I1000000"]
+        assert level == 100
+
+    @pytest.mark.asyncio
+    async def test_readback_without_result_is_tried_once_more(
+        self, monkeypatch
+    ) -> None:
+        import gateway.state_poll as state_poll
+
+        monkeypatch.setattr(state_poll, "_READBACK_RETRY_S", 0.01)
+        calls: list[object] = []
+
+        async def drive(refresher) -> None:
+            async def _nothing_read(targets=None) -> int:
+                calls.append(targets)
+                return 0
+
+            monkeypatch.setattr(refresher, "refresh_now", _nothing_read)
+            refresher.dimmer_commanded(_DIMMER_IP, 1, 1)
+
+        await self._run_readback(monkeypatch, drive)
+        assert calls == [{(_DIMMER_IP, 1)}] * 2
+
+    @pytest.mark.asyncio
+    async def test_new_command_replaces_the_pending_readback(
+        self, monkeypatch
+    ) -> None:
+        async def drive(refresher) -> None:
+            for _ in range(5):
+                refresher.dimmer_commanded(_DIMMER_IP, 1, 3)
+
+        sent, _ = await self._run_readback(monkeypatch, drive)
+        assert sent == [b"I1000000"]
+
+    @pytest.mark.asyncio
+    async def test_hold_start_cancels_the_pending_readback(self, monkeypatch) -> None:
+        async def drive(refresher) -> None:
+            refresher.dimmer_commanded(_DIMMER_IP, 1, 3)
+            refresher.dimmer_commanded(_DIMMER_IP, 1, None)
+
+        sent, level = await self._run_readback(monkeypatch, drive)
+        assert sent == []
+        assert level == 0
+
+    @pytest.mark.asyncio
+    async def test_stop_cancels_pending_readbacks(self, monkeypatch) -> None:
+        async def drive(refresher) -> None:
+            refresher.dimmer_commanded(_DIMMER_IP, 1, 5)
+            await refresher.stop()
+
+        sent, _ = await self._run_readback(monkeypatch, drive)
+        assert sent == []
+
     @pytest.mark.asyncio
     async def test_refresher_reads_relays_and_dimmers(self) -> None:
         from gateway.state_poll import ActuatorStateRefresher, RelayStateRefresher

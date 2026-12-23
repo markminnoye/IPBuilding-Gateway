@@ -169,6 +169,8 @@ Voorbeelden uit log 2026-08-24 (poll ch0–3):
 2. `I0115000` is **idle-sentinel** voor family `15` (D0.2b), net als `999` bij family `54`: geen channel/level, geen state-overwrite. Family-gescoped: een globale `000`-sentinel zou Kessel-Lo `I0154000` (ch0 uit) breken. Jan bevestigt met de Zithoek-lamp (ch0) tijdens keepalive — veldvraag blijft open tot hij antwoordt.
 3. ~~Poll-matcher / `udp_bus` wait-window?~~ — **nee** (D0.3): `_dimmer_status_predicate` faalde uitsluitend omdat family `15` niet decodeerde.
 
+**Beperking bij teruglezen:** `I0115000` is zowel de idle-code als "kanaal 0 uit". De gateway leest het als idle, dus kanaal 0 kan op family `15` niet als uit worden teruggelezen; de log meldt dan `no reply within timeout`.
+
 **Command-echo (D0.1-analogon):** letterlijke `S…1{fff}` / `C…1{fff}` van een dimmer-IP is state-bron (`dimmer.torhout.command_echo`). Voorbeeld uit 2026-08-24: `S1231030` (fade `030`). De decoder moet elke driedelige fade accepteren, niet alleen `030`. Prefix `C` → `level_percent: 0`. `encode_dim_off` stuurt waarde `00` en fade `000` (`C<ch>001000`); oudere frames `C<ch>991030` blijven cut met fade `030`.
 
 **Implementatie:** `_DIMMER_REPLY_RE` family `(54|15)`; idle `000` alleen bij family `15`; registry behandelt `dimmer_command` van een dimmer-IP als STATE.
@@ -191,7 +193,9 @@ Frames uit het issue (gateway v1.9.1 bij de tester):
 | `T1991000` | `I0131199` | ch1 100 %, ook bij een tweede `T1991000` (lamp ging niet uit) |
 | `I9900` | `I0131999` | keepalive |
 
-**Open:** de tester meldt dat `T1991001` (fade `001`, zoals de oude IPBuilding-database) wel schakelt en `T1991000` niet. `encode_dim_toggle` stuurt nog `T<ch>991000` voor elke familie; niet aangepast zonder eigen opname. Idle `999` is gekozen omdat `I0131999` als kanaal 9 geen geldige lezing is.
+**Snelheid `000` wordt niet uitgevoerd (SR-198, 14 dec 2026, gateway 1.10.1):** `T1991000` geeft het nieuwe niveau als antwoord, maar de lamp schakelt niet. `T1991001` schakelt wel, op ch1 en ch3, bevestigd met een statusquery achteraf. `S1501000` werd ook niet uitgevoerd (één meting). Het directe antwoord is dus het doel, geen bewijs van uitvoering. Sinds 1.10.2 stuurt de gateway `T<ch>991001` naar elke familie, maakt hij van fade `0` op `S`/`C` fade `001` voor family `15` en `31`, en leest hij na elk dimmercommando het echte niveau terug.
+
+**Open:** `S`/`C` met `001`, `C` met `000`, het herstelde niveau na `T` en `D` zijn op family `31` niet getest. `T` met `001` is op family `15` niet getest (`030` werkt daar wel). Idle `999` is gekozen omdat `I0131999` als kanaal 9 geen geldige lezing is.
 
 **Implementatie:** `_DIMMER_REPLY_RE` family `(54|15|31)`; idle `999` bij family `31`.
 

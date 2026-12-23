@@ -694,17 +694,17 @@ De gateway stuurt standaard fade `000` (`S0991000` aan, `C0001000` uit). Oudere 
 | `C` | OFF, fade 000 | `C0001000` → ch0 uit | `I0154000` |
 | `C` | OFF in oudere captures | `C1991030` → ch1 uit, fade 030 | `I0154100` |
 
-Waarde-code: `10`–`98` = dat %, `99` = 100 %, `00` = uit (in replies). **UIT sturen:** gebruik `C…`, niet `S…00…`. REST `DIM 0` en `OFF` worden `C<ch>001<fade>`. Waarde `00` en de fade zijn aparte velden. Oudere modules kunnen `C<ch>991…` als vol licht lezen; de gateway gebruikt daarom waarde `00`.
+Waarde-code: `10`–`98` = dat %, `99` = 100 %, `00` = uit (in replies). **UIT sturen:** gebruik `C…`, niet `S…00…`. REST `DIM 0` en `OFF` worden `C<ch>001<fade>`. Waarde `00` en de fade zijn aparte velden. Family `15` en `31` voeren fade `000` niet uit; de gateway stuurt daar `001`. Oudere modules kunnen `C<ch>991…` als vol licht lezen; de gateway gebruikt daarom waarde `00`.
 
 **Status reply:** `I0154<C><VV>` — 3 cijfers na `I0154` = `<kanaal><waarde-code>` (niet één getal; ch0 leek dat wel). `I0154999` = idle poll, geen setpoint. Detail: [2026-05-17_dimmer_I0154xxx_full_decode.md](evidence/2026-05-17_dimmer_I0154xxx_full_decode.md).
 
 **Geldt voor de lab-generatie (dimmer fw 5.4).** Oudere modules in het veld gebruiken family **`15`** i.p.v. `54` en bevestigen een commando met een **letterlijke echo** in plaats van een statusframe. Waarde-codes (`00` uit, `10`–`98` %, `99` = 100 %) blijven identiek. Canoniek overzicht per generatie: [veldbus_dialect_registry.md](reference/veldbus_dialect_registry.md).
 
-**Hub knop/ramp — aparte opcodes, geen fade-veld.** De staart van `T` en `D` is niet de fade van `S`/`C`.
+**Hub knop/ramp — aparte opcodes.** De staart van `T` is ook een snelheid: op family `54` schakelen `000` en `001` zonder zichtbaar verschil en `030` zichtbaar vertraagd ([test 23 dec 2026](evidence/2026-12-23_dimmer_toggle_speed_test.md)). De wandknop stuurt `000`; de gateway stuurt `001`, omdat family `31` op `000` wel antwoordt maar niet schakelt. De staart van `D` is geen fade.
 
 | Brief | Actie | Wire (gateway) | Reply |
 |-------|-------|----------------|-------|
-| `T` | Toggle aan/uit | `T<ch>991000` | `I0154<ch><vv>` — **aan** = laatste opgeslagen niveau, niet 100% |
+| `T` | Toggle aan/uit | `T<ch>991001` | `I0154<ch><vv>` — **aan** = laatste opgeslagen niveau, niet 100% |
 | `D` | Hold dim start | `D<ch>001003` | (geen) — module ramp tot de stop |
 | `D` | Hold dim stop | `D<ch>001000` | `I0154<ch><vv>` — niveau bij stop |
 
@@ -716,7 +716,7 @@ Waarde-code: `10`–`98` = dat %, `99` = 100 %, `00` = uit (in replies). **UIT s
 |----------|-----------|------|
 | Schakelaar aan, meteen | `ON` of `DIM` 100, fade 0 | `S<ch>991000` |
 | Schakelaar uit, meteen | `OFF` of `DIM` 0, fade 0 | `C<ch>001000` |
-| Laatste niveau behouden | `TOGGLE` | `T<ch>991000` |
+| Laatste niveau behouden | `TOGGLE` | `T<ch>991001` |
 | Slider / scene op % | `DIM`, optionele `fade` 0–255 | `S<ch><val>1<fade>` |
 | Lang indrukken | `DIM_START` / `DIM_STOP` | `D<ch>001003` / `D<ch>001000` |
 

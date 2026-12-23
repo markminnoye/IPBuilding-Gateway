@@ -196,9 +196,9 @@ class DeviceRegistry:
     def get_dimmer_family(self, module_ip: str) -> str | None:
         """Return the reply family constant last seen from a dimmer module.
 
-        ``"54"`` for the reference generation, ``"15"`` for older-generation hardware,
-        ``None`` until the module has answered. Command encodings that differ
-        per generation (notably OFF) resolve against this.
+        ``"54"`` for the reference generation, ``"15"`` for older-generation
+        hardware, ``"31"`` for the generation of issue #58, ``None`` until the
+        module has answered. The lowest fade a module acts on depends on it.
         """
         return self._dimmer_families.get(module_ip)
 
