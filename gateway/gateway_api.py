@@ -81,6 +81,7 @@ from gateway.payloads import (
 from gateway.payloads.dimmer import (
     DIM_TOGGLE_FADE,
     apply_dim_gamma,
+    dimmer_reply_for_channel,
     fade_for_family,
     invert_dim_gamma,
 )
@@ -1275,6 +1276,11 @@ class GatewayAPI:
                 module_ip=module_ip,
                 after_ts=self._bus.last_send_ts,
                 timeout_ms=self._cfg.reply_timeout_ms,
+                predicate=(
+                    dimmer_reply_for_channel(channel)
+                    if dtype == DeviceType.DIMMER
+                    else None
+                ),
             )
             if reply is None:
                 log.warning(

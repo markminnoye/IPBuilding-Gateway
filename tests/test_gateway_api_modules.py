@@ -715,6 +715,15 @@ class TestDimmerDownstreamCommands:
         assert calls == [("10.10.1.40", 1, reported)]
 
     @pytest.mark.asyncio
+    async def test_command_is_not_confirmed_by_another_channel(self) -> None:
+        """A readback of ch2 may land while the reply for ch1 is awaited."""
+        api = self._dimmer_api()
+        await api._execute_command("10.10.1.40-1", "ON", None)
+        predicate = api._bus.correlate_reply.call_args.kwargs["predicate"]
+        assert predicate(b"I0154199") is True
+        assert predicate(b"I0154220") is False
+
+    @pytest.mark.asyncio
     async def test_failed_send_requests_no_readback(self) -> None:
         api = self._dimmer_api()
         api._bus.send_command.side_effect = OSError("no route")

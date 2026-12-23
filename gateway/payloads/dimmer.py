@@ -80,7 +80,7 @@ Evidence: ``resources_and_docs/evidence/2026-06-22_dimmer_p2p_hold_dim_capture.m
 from __future__ import annotations
 
 import re
-from typing import Any
+from typing import Any, Callable
 
 from gateway.models import DimmerCommand, DimmerStatus
 from gateway.payloads.dialects import KESSEL_LO, LISSABON, TORHOUT
@@ -261,6 +261,21 @@ def decode_dimmer_status(data: bytes) -> DimmerStatus | None:
         device_type=parsed.get("device_type", "01"),
         family_constant=parsed.get("family_constant", "54"),
     )
+
+
+def dimmer_reply_for_channel(channel: int) -> Callable[[bytes], bool]:
+    """Return a predicate for the reply to a command on ``channel``.
+
+    Rejects a status reply or echo that names another channel, such as the
+    answer to a level read that is under way. Anything else is accepted, so
+    a reply format the gateway does not know still counts as an answer.
+    """
+
+    def _match(data: bytes) -> bool:
+        parsed = decode_dimmer_payload(data)
+        return not parsed or parsed.get("channel") in (None, channel)
+
+    return _match
 
 
 def encode_dimmer_status_poll(channel: int) -> bytes:

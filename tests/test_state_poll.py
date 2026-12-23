@@ -895,6 +895,26 @@ class TestDimmerRefresh:
         assert level == 100
 
     @pytest.mark.asyncio
+    async def test_readback_without_result_is_tried_once_more(
+        self, monkeypatch
+    ) -> None:
+        import gateway.state_poll as state_poll
+
+        monkeypatch.setattr(state_poll, "_READBACK_RETRY_S", 0.01)
+        calls: list[object] = []
+
+        async def drive(refresher) -> None:
+            async def _nothing_read(targets=None) -> int:
+                calls.append(targets)
+                return 0
+
+            monkeypatch.setattr(refresher, "refresh_now", _nothing_read)
+            refresher.dimmer_commanded(_DIMMER_IP, 1, 1)
+
+        await self._run_readback(monkeypatch, drive)
+        assert calls == [{(_DIMMER_IP, 1)}] * 2
+
+    @pytest.mark.asyncio
     async def test_new_command_replaces_the_pending_readback(
         self, monkeypatch
     ) -> None:

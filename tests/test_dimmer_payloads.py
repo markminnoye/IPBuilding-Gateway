@@ -12,6 +12,7 @@ from gateway.payloads.dimmer import (
     encode_dim_start,
     encode_dim_stop,
     encode_dim_toggle,
+    dimmer_reply_for_channel,
     fade_for_family,
     encode_dimmer_status_poll,
 )
@@ -307,6 +308,21 @@ def test_decode_toggle_accepts_any_speed(wire: bytes, fade: int):
 def test_fade_for_family(fade: int, family: str | None, expected: int):
     """Families 31 and 15 do not act on fade 000; 001 is the fastest they take."""
     assert fade_for_family(fade, family) == expected
+
+
+@pytest.mark.parametrize(
+    ("data", "accepted"),
+    [
+        (b"I0154280", True),
+        (b"I0131299", True),
+        (b"S2801030", True),  # family 15 echoes the command
+        (b"I0154120", False),
+        (b"C1001030", False),
+        (b"something new", True),
+    ],
+)
+def test_reply_for_another_channel_is_not_the_answer(data: bytes, accepted: bool):
+    assert dimmer_reply_for_channel(2)(data) is accepted
 
 
 @pytest.mark.parametrize("bad", [False, 0.0, "0", -1, 256])

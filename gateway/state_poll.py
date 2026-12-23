@@ -39,6 +39,9 @@ from gateway.udp_bus import UDPBus, format_payload
 
 log = logging.getLogger(__name__)
 
+# Wait before the second attempt when a readback got no usable reply.
+_READBACK_RETRY_S = 5.0
+
 
 def _relay_status_predicate(
     expected_channel: int,
@@ -452,7 +455,9 @@ class ActuatorStateRefresher:
     async def _dimmer_readback(self, target: tuple[str, int], fade: int) -> None:
         try:
             await asyncio.sleep(dimmer_settle_s(fade))
-            await self.refresh_now({target})
+            if not await self.refresh_now({target}):
+                await asyncio.sleep(_READBACK_RETRY_S)
+                await self.refresh_now({target})
         except Exception:
             log.warning("Status read after dimmer command failed", exc_info=True)
         finally:

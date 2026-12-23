@@ -18,6 +18,7 @@ from gateway.installation import InstallationConfig
 from gateway.models import DimmerCommand, RelayAction, RelayCommand
 from gateway.payloads.dimmer import (
     decode_dimmer_payload,
+    dimmer_reply_for_channel,
     encode_dim_command,
     encode_dim_off,
     fade_for_family,
@@ -153,6 +154,9 @@ class RESTShim:
             module_ip=module_ip,
             after_ts=sent_ts,
             timeout_ms=self.config.reply_timeout_ms,
+            predicate=(
+                dimmer_reply_for_channel(ch) if dtype == DeviceType.DIMMER else None
+            ),
         )
         reply_parsed = None
         if reply_pkt:

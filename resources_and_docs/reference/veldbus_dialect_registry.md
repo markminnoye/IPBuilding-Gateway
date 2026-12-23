@@ -169,6 +169,8 @@ Voorbeelden uit log 2026-08-24 (poll ch0–3):
 2. `I0115000` is **idle-sentinel** voor family `15` (D0.2b), net als `999` bij family `54`: geen channel/level, geen state-overwrite. Family-gescoped: een globale `000`-sentinel zou Kessel-Lo `I0154000` (ch0 uit) breken. Jan bevestigt met de Zithoek-lamp (ch0) tijdens keepalive — veldvraag blijft open tot hij antwoordt.
 3. ~~Poll-matcher / `udp_bus` wait-window?~~ — **nee** (D0.3): `_dimmer_status_predicate` faalde uitsluitend omdat family `15` niet decodeerde.
 
+**Beperking bij teruglezen:** `I0115000` is zowel de idle-code als "kanaal 0 uit". De gateway leest het als idle, dus kanaal 0 kan op family `15` niet als uit worden teruggelezen; de log meldt dan `no reply within timeout`.
+
 **Command-echo (D0.1-analogon):** letterlijke `S…1{fff}` / `C…1{fff}` van een dimmer-IP is state-bron (`dimmer.torhout.command_echo`). Voorbeeld uit 2026-08-24: `S1231030` (fade `030`). De decoder moet elke driedelige fade accepteren, niet alleen `030`. Prefix `C` → `level_percent: 0`. `encode_dim_off` stuurt waarde `00` en fade `000` (`C<ch>001000`); oudere frames `C<ch>991030` blijven cut met fade `030`.
 
 **Implementatie:** `_DIMMER_REPLY_RE` family `(54|15)`; idle `000` alleen bij family `15`; registry behandelt `dimmer_command` van een dimmer-IP als STATE.
