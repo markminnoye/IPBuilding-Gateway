@@ -191,7 +191,9 @@ Frames uit het issue (gateway v1.9.1 bij de tester):
 | `T1991000` | `I0131199` | ch1 100 %, ook bij een tweede `T1991000` (lamp ging niet uit) |
 | `I9900` | `I0131999` | keepalive |
 
-**Open:** de tester meldt dat `T1991001` (fade `001`, zoals de oude IPBuilding-database) wel schakelt en `T1991000` niet. `encode_dim_toggle` stuurt nog `T<ch>991000` voor elke familie; niet aangepast zonder eigen opname. Idle `999` is gekozen omdat `I0131999` als kanaal 9 geen geldige lezing is.
+**Snelheid `000` wordt niet uitgevoerd (SR-198, 14 dec 2026, gateway 1.10.1):** `T1991000` geeft het nieuwe niveau als antwoord, maar de lamp schakelt niet. `T1991001` schakelt wel, op ch1 en ch3, bevestigd met een statusquery achteraf. `S1501000` werd ook niet uitgevoerd (één meting). Het directe antwoord is dus het doel, geen bewijs van uitvoering. Sinds 1.10.2 stuurt de gateway `T<ch>991001` naar elke familie, maakt hij van fade `0` op `S`/`C` fade `001` voor family `15` en `31`, en leest hij na elk dimmercommando het echte niveau terug.
+
+**Open:** `S`/`C` met `001`, `C` met `000`, het herstelde niveau na `T` en `D` zijn op family `31` niet getest. `T` met `001` is op family `15` niet getest (`030` werkt daar wel). Idle `999` is gekozen omdat `I0131999` als kanaal 9 geen geldige lezing is.
 
 **Implementatie:** `_DIMMER_REPLY_RE` family `(54|15|31)`; idle `999` bij family `31`.
 

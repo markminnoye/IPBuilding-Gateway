@@ -11,7 +11,7 @@ from gateway.config import GatewayConfig
 from gateway.device_registry import DeviceKey, DeviceRegistry
 from gateway.types import DeviceType
 from gateway.installation import InstallationConfig
-from gateway.rest_shim import create_app
+from gateway.rest_shim import RESTShim, create_app
 from gateway.udp_bus import UDPBus
 
 
@@ -159,6 +159,44 @@ async def test_relay_on_value_zero_sends_off(installation: InstallationConfig):
         )
         assert resp.status == 200
         assert sent[-1].startswith(b"S")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("query", "wire"),
+    [
+        ("actionType=DIM&value=50", b"S1501001"),
+        ("actionType=ON&value=1", b"S1991001"),
+        ("actionType=OFF&value=0", b"C1001001"),
+    ],
+)
+async def test_dimmer_family_31_gets_speed_001_and_a_readback(
+    installation: InstallationConfig, query: str, wire: bytes
+):
+    from gateway.udp_bus import UDPPacket
+
+    cfg, bus, reg = _setup(installation)
+    reg.handle_packet(UDPPacket(
+        data=b"I0131999", src_ip="10.10.1.40", src_port=1001,
+        dst_ip="", dst_port=0, monotonic_ts=0.0,
+    ))
+    sent: list[bytes] = []
+    original = bus.send_command
+
+    async def track(ip, payload):
+        sent.append(payload)
+        await original(ip, payload)
+
+    bus.send_command = track  # type: ignore[method-assign]
+    shim = RESTShim(bus, reg, cfg)
+    readbacks: list[tuple[str, int, int | None]] = []
+    shim.set_dimmer_command_hook(lambda *a: readbacks.append(a))
+
+    async with TestClient(TestServer(shim.app)) as client:
+        resp = await client.get(f"/api/v1/action/action?id=572&{query}")
+        assert resp.status == 200
+    assert sent == [wire]
+    assert readbacks == [("10.10.1.40", 1, 1)]
 
 
 @pytest.mark.asyncio

@@ -78,7 +78,12 @@ from gateway.payloads import (
     encode_dim_toggle,
     encode_relay_command,
 )
-from gateway.payloads.dimmer import apply_dim_gamma, invert_dim_gamma
+from gateway.payloads.dimmer import (
+    DIM_TOGGLE_FADE,
+    apply_dim_gamma,
+    fade_for_family,
+    invert_dim_gamma,
+)
 from gateway.models import RelayAction, RelayCommand, DimmerCommand
 from gateway.udp_bus import UDPBus, format_payload
 from gateway.webui import INDEX_HTML
@@ -219,6 +224,10 @@ class GatewayAPI:
         # Discovery orchestrator (set after construction via set_orchestrator)
         self._orchestrator: Any = None
         self._health_cb: Callable[[], None] | None = None
+        # Called with (module_ip, channel, fade) after each dimmer command.
+        self._dimmer_command_hook: (
+            Callable[[str, int, int | None], None] | None
+        ) = None
         # Per-button timing state (key: hardware id lowercase). Tracks the
         # press→release interval so we can emit long_press after the per-button
         # hold_threshold_s elapses. Only classification lives here — direction
@@ -312,6 +321,12 @@ class GatewayAPI:
             self._cfg.api_host,
             self._cfg.api_port,
         )
+
+    def set_dimmer_command_hook(
+        self, hook: Callable[[str, int, int | None], None]
+    ) -> None:
+        """Set the callback that runs after each dimmer command was sent."""
+        self._dimmer_command_hook = hook
 
     def set_orchestrator(self, orchestrator: Any) -> None:
         """Set the discovery orchestrator (called by main.py after construction)."""
@@ -1182,6 +1197,8 @@ class GatewayAPI:
                 return CommandResult(False, f"unsupported relay action: {action}")
             payload = encode_relay_command(cmd)
         elif dtype == DeviceType.DIMMER:
+            # Fade of the frame, for the readback. None: ramps until DIM_STOP.
+            settle_fade: int | None = None
             if action in ("DIM", "ON", "OFF"):
                 if fade is None:
                     fade_units = (
@@ -1191,6 +1208,9 @@ class GatewayAPI:
                     )
                 else:
                     fade_units = fade
+                fade_units = fade_for_family(
+                    fade_units, self._registry.get_dimmer_family(module_ip)
+                )
                 if action == "ON":
                     level = 100
                 elif action == "OFF":
@@ -1213,12 +1233,15 @@ class GatewayAPI:
                     if str(exc).startswith("fade must"):
                         return CommandResult(False, str(exc))
                     raise
+                settle_fade = fade_units
             elif action == "TOGGLE":
                 payload = encode_dim_toggle(channel)
+                settle_fade = DIM_TOGGLE_FADE
             elif action == "DIM_START":
                 payload = encode_dim_start(channel)
             elif action == "DIM_STOP":
                 payload = encode_dim_stop(channel)
+                settle_fade = 0
             else:
                 return CommandResult(False, f"unsupported dimmer action: {action}")
             # DIM_START produces no reply on the wire — the dimmer just begins
@@ -1243,6 +1266,8 @@ class GatewayAPI:
             await self._bus.send_command(
                 module_ip, payload, expect_reply=awaits_reply
             )
+            if dtype == DeviceType.DIMMER and self._dimmer_command_hook:
+                self._dimmer_command_hook(module_ip, channel, settle_fade)
             if not awaits_reply:
                 # DIM_START — fire-and-forget; no status reply on the wire.
                 return CommandResult(True)

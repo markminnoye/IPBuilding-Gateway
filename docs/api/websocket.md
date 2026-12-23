@@ -537,9 +537,9 @@ The gateway responds with a `discovery_completed` event (see below).
 {"type": "command", "id": "10.10.1.40-0", "action": "DIM_STOP"}
 ```
 
-`DIM` takes `value` 0–100. `0` and `OFF` send `C<ch>001<fade>`. `ON` is 100 % (`S<ch>991<fade>`). `TOGGLE` is `T<ch>991000` (last stored level). `DIM_START` is `D<ch>001003` and does not wait for a reply. `DIM_STOP` is `D<ch>001000`.
+`DIM` takes `value` 0–100. `0` and `OFF` send `C<ch>001<fade>`. `ON` is 100 % (`S<ch>991<fade>`). `TOGGLE` is `T<ch>991001` (last stored level). `DIM_START` is `D<ch>001003` and does not wait for a reply. `DIM_STOP` is `D<ch>001000`.
 
-`fade` is optional on `DIM`, `ON`, and `OFF`. Omit it or send `0` for an instant change. `1`–`255` lengthens the ramp. A value below 0, above 255, or not an integer is rejected and not sent. `command_result` is then `ok: false` with `error` `fade must be an integer from 0 to 255`. The REST call for the same body is `400` `invalid_fade` with that message. About 0.2 s per unit is an estimate (16 Oct 2026); the exact scale, mid levels, and the meaning of the leading `1` are unmeasured. The module reports the end level immediately, so state runs ahead of the lamp. `fade` is ignored on `TOGGLE`, `DIM_START`, and `DIM_STOP`.
+`fade` is optional on `DIM`, `ON`, and `OFF`. Omit it or send `0` for an instant change. `1`–`255` lengthens the ramp. A value below 0, above 255, or not an integer is rejected and not sent. `command_result` is then `ok: false` with `error` `fade must be an integer from 0 to 255`. The REST call for the same body is `400` `invalid_fade` with that message. About 0.2 s per unit is an estimate (16 Oct 2026); the exact scale, mid levels, and the meaning of the leading `1` are unmeasured. The module reports the end level immediately, so state runs ahead of the lamp. After a dimmer command the gateway reads the real level back once the ramp should be over (about 1 s after an instant change, about 5 s after `TOGGLE`, about 10 s at fade 30) and sends `state_changed` when it differs from what the module answered. Dimmers of reply family `15` and `31` do not act on fade `000`; the gateway sends `001` there instead of `0`. `fade` is ignored on `TOGGLE`, `DIM_START`, and `DIM_STOP`.
 
 ---
 

@@ -7,7 +7,7 @@ Not the product API -- see docs/superpowers/specs/2026-05-18-gateway-architectur
 from __future__ import annotations
 
 import time
-from typing import Any
+from typing import Any, Callable
 
 from aiohttp import web
 
@@ -20,6 +20,7 @@ from gateway.payloads.dimmer import (
     decode_dimmer_payload,
     encode_dim_command,
     encode_dim_off,
+    fade_for_family,
 )
 from gateway.payloads.relay import decode_relay_payload, encode_relay_command
 from gateway.udp_bus import UDPBus
@@ -36,9 +37,19 @@ class RESTShim:
         self.registry = registry
         self.config = config or GatewayConfig.from_env()
         self.installation = self.config.installation
+        # Called with (module_ip, channel, fade) after each dimmer command.
+        self._dimmer_command_hook: (
+            Callable[[str, int, int | None], None] | None
+        ) = None
         self.app = web.Application()
         self.app.router.add_get("/api/v1/comp/items", self.get_comp_items)
         self.app.router.add_get("/api/v1/action/action", self.action_action)
+
+    def set_dimmer_command_hook(
+        self, hook: Callable[[str, int, int | None], None]
+    ) -> None:
+        """Set the callback that runs after each dimmer command was sent."""
+        self._dimmer_command_hook = hook
 
     def _lookup_ipbox_id(self, ipbox_id: int) -> tuple[DeviceType, str, int] | None:
         """Look up a channel by IPBox ipbox_id. Returns (type, module_ip, channel) or None."""
@@ -106,6 +117,7 @@ class RESTShim:
 
         sent_ts = time.monotonic()
         payload: bytes | None = None
+        fade = 0
 
         if dtype == DeviceType.RELAY:
             if action_type == "ON" and value > 0:
@@ -116,19 +128,27 @@ class RESTShim:
                 cmd = RelayCommand(channel=ch, action=RelayAction.ON)
             payload = encode_relay_command(cmd)
         elif dtype == DeviceType.DIMMER:
-            # Encoder default fade is 0 (instant). This shim has no fade parameter.
+            # Instant, or the fastest speed the module acts on. This shim has
+            # no fade parameter.
+            fade = fade_for_family(0, self.registry.get_dimmer_family(module_ip))
             if action_type == "DIM":
                 if not 0 <= value <= 100:
                     raise web.HTTPBadRequest(text="value must be 0-100 for DIM")
-                payload = encode_dim_command(DimmerCommand(channel=ch, level=value))
+                payload = encode_dim_command(
+                    DimmerCommand(channel=ch, level=value), fade
+                )
             elif value == 0:
-                payload = encode_dim_off(ch)
+                payload = encode_dim_off(ch, fade)
             else:
-                payload = encode_dim_command(DimmerCommand(channel=ch, level=100))
+                payload = encode_dim_command(
+                    DimmerCommand(channel=ch, level=100), fade
+                )
         else:
             raise web.HTTPNotFound(text=f"component id {comp_id} is not a relay or dimmer")
 
         await self.bus.send_command(module_ip, payload)
+        if dtype == DeviceType.DIMMER and self._dimmer_command_hook:
+            self._dimmer_command_hook(module_ip, ch, fade)
         reply_pkt = await self.bus.correlate_reply(
             module_ip=module_ip,
             after_ts=sent_ts,

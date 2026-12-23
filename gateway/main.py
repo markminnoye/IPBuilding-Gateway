@@ -66,6 +66,7 @@ async def run_gateway(config: GatewayConfig | None = None) -> None:
     bus.add_listener(registry.handle_packet)
     await bus.start()
 
+    shim = None
     shim_runner = None
     if cfg.rest_shim_enabled:
         shim = RESTShim(bus, registry, cfg)
@@ -227,6 +228,11 @@ async def run_gateway(config: GatewayConfig | None = None) -> None:
 
     if cfg.relay_refresh_after_button_s >= 0:
         registry.on_button_event(_read_button_outputs)
+    # A dimmer answers a command with the target level, also when it does not
+    # execute it. Read the real level back afterwards.
+    api.set_dimmer_command_hook(relay_refresher.dimmer_commanded)
+    if shim is not None:
+        shim.set_dimmer_command_hook(relay_refresher.dimmer_commanded)
     await relay_refresher.start()
 
     ha_discovery = HaDiscoveryAdvertiser(
